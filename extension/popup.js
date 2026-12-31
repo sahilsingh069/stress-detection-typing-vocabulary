@@ -1,110 +1,77 @@
 "use strict";
 
-const LEVELS = ["Low", "Medium", "High"];
-const SOURCES = { own: "your data", dreaddit: "Dreaddit", swell: "SWELL-KW, unvalidated", kaggle: "Kaggle, unvalidated", synthetic: "synthetic" };
-const $ = (id) => document.getElementById(id);
-let currentHost = null;
-
-function ago(t) {
-  const s = Math.round((Date.now() - t) / 1000);
-  if (s < 60) return `${s}s ago`;
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  return `${Math.round(s / 3600)} h ago`;
-}
-
-function el(tag, cls, text) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-}
-
-function render(s) {
-  $("enabled").checked = s.enabled;
-  $("nudges").checked = s.nudges;
-  $("pauseSite").checked = !!currentHost && s.pausedSites.includes(currentHost);
-  $("pauseSite").disabled = !currentHost;
-
-  const r = s.lastResult;
-  const sm = StressRecent.smooth(s.history);
-  const level = $("level");
-  level.className = "level" + (sm ? " " + sm.label : "");
-  level.textContent = !s.enabled ? "Off" : sm ? sm.label : r ? "No recent estimate" : "No estimate yet";
-  $("window").textContent = sm ? `(average of last ${sm.n})` : "";
-
-  const bars = $("bars");
-  bars.replaceChildren();
-  if (sm) {
-    LEVELS.forEach((l) => {
-      const row = el("div", "bar");
-      const tr = el("div", "track");
-      const f = el("div", "fill " + l);
-      f.style.width = `${Math.round(sm.probs[l] * 100)}%`;
-      tr.appendChild(f);
-      row.append(el("span", "", l), tr, el("span", "pct", `${Math.round(sm.probs[l] * 100)}%`));
-      bars.appendChild(row);
-    });
-  } else if (s.enabled) {
-    bars.appendChild(el("div", "muted small",
-      `${r ? "Nothing in the last 10 minutes. " : ""}Type a sentence in any text box (at least 15 keys and 3 words), then pause for 2 seconds.`));
-  }
-  $("method").textContent = r && sm
-    ? `${r.method}${r.validated ? "" : " · models not validated yet"}` : "";
-
-  const mini = (id, part) => {
-    const e = $(id);
-    const shown = part ? (part.unclear ? "Unclear" : part.label) : "—";
-    e.className = "mini" + (part && !part.unclear ? " " + part.label : "");
-    e.textContent = shown;
-    e.title = part ? `model: ${SOURCES[part.source] || part.source}` : "needs more input";
-  };
-  mini("typing", r && r.typingModel);
-  mini("text", r && r.textModel);
-  $("when").textContent = r ? ago(r.t) : "—";
-
-  const strip = $("strip");
-  strip.replaceChildren();
-  const hist = s.history.slice(-30);
-  if (!hist.length) strip.appendChild(el("span", "empty", "nothing yet"));
-  hist.forEach((h) => {
-    const sq = el("span", h.label);
-    sq.title = `${h.label} · ${h.site} · ${ago(h.t)}`;
-    strip.appendChild(sq);
-  });
-}
+const $ = id => document.getElementById(id);
+let tabId, origin;
 
 async function load() {
-  render(await chrome.storage.local.get({
-    enabled: true, pausedSites: [], nudges: true, history: [], lastResult: null,
-  }));
+  const { history, lastResult } = await chrome.storage.local.get({ history: [], lastResult: null });
+  const recent = StressRecent.smooth(history);
+  $("level").textContent = recent ? recent.label : "No estimate yet";
+  $("method").textContent = recent ? recent.n + (recent.n === 1 ? " reading" : " readings averaged") : "Start a private check-in";
+  $("details").hidden = !recent;
+  $("bars").replaceChildren();
+  if (!recent) return;
+  for (const label of ["Low","Medium","High"]) {
+    const row = document.createElement("div");
+    row.className = "bar";
+    const name = document.createElement("span");
+    name.textContent = label;
+    const track = document.createElement("div");
+    track.className = "track";
+    const fill = document.createElement("div");
+    const value = document.createElement("span");
+    value.textContent = fill.style.width = Math.round(recent.probs[label]*100) + "%";
+    fill.style.background = "var(--" + label.toLowerCase() + ")";
+    track.append(fill);
+    row.append(name,track,value);
+    $("bars").append(row);
+  }
+  $("typing").textContent = signalLabel(lastResult?.typingModel);
+  $("text").textContent = signalLabel(lastResult?.textModel);
+  const mins = Math.floor((Date.now() - history.at(-1).t)/60000);
+  $("when").textContent = mins ? mins + " min ago" : "Just now";
+}
+
+function describe(active, saveSites) {
+  $("active").checked = active;
+  $("message").textContent = active
+    ? "Active until reload or navigation. Type 15 keys and 3 English words in a text box, then pause for 2 seconds."
+    : "Analyze new words and key timing in text fields until reload. Save estimates" +
+      (saveSites ? " and the site name" : " without the site name") + " locally. Avoid sensitive pages.";
 }
 
 async function init() {
-  try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const url = tab && tab.url ? new URL(tab.url) : null;
-    if (url && /^https?:$/.test(url.protocol)) currentHost = url.hostname;
-  } catch (_) { currentHost = null; }
-  $("site").textContent = currentHost || "this page (not a website)";
-
-  $("enabled").addEventListener("change", (e) => chrome.storage.local.set({ enabled: e.target.checked }));
-  $("nudges").addEventListener("change", (e) => chrome.storage.local.set({ nudges: e.target.checked }));
-  $("pauseSite").addEventListener("change", async (e) => {
-    const { pausedSites = [] } = await chrome.storage.local.get("pausedSites");
-    const next = e.target.checked
-      ? [...new Set([...pausedSites, currentHost])]
-      : pausedSites.filter((h) => h !== currentHost);
-    await chrome.storage.local.set({ pausedSites: next });
-  });
-  $("clear").addEventListener("click", async () => {
-    await chrome.storage.local.set({ history: [], lastResult: null });
-    chrome.runtime.sendMessage({ type: "refreshBadge" });
-  });
-  $("dashboard").addEventListener("click", () =>
-    chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") }));
-
-  chrome.storage.onChanged.addListener((_, area) => { if (area === "local") load(); });
-  await load();
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const url = tab?.url && new URL(tab.url);
+  if (!url || !/^https?:$/.test(url.protocol) || url.hostname === "chromewebstore.google.com") {
+    $("site").textContent = "Unavailable on this tab";
+    $("message").textContent = "Open a regular website to enable page analysis, or use a private check-in below.";
+    return;
+  }
+  origin = url.origin;
+  tabId = tab.id;
+  $("site").textContent = url.hostname;
+  const { saveSites } = await chrome.storage.local.get({ saveSites: false });
+  const active = await chrome.tabs.sendMessage(tabId, { type:"status" }, { frameId:0 }).catch(() => false);
+  describe(!!active, saveSites);
+  $("active").disabled = false;
+  $("active").onchange = async () => {
+    $("active").disabled = true;
+    const on = $("active").checked;
+    try {
+      await command(on ? "start" : "stop", { tabId, origin });
+      describe(on, saveSites);
+    } catch {
+      $("active").checked = !on;
+      $("message").textContent = "Chrome could not change access. Reload the page to end any active session.";
+    } finally { $("active").disabled = false; }
+  };
 }
 
+for (const page of ["checkin","history","settings"]) {
+  $(page).onclick = () => chrome.tabs.create({ url: "dashboard.html#" + page });
+}
+chrome.storage.onChanged.addListener((_,area) => { if (area === "local") load(); });
 init();
+load();
+setInterval(load, 10000);

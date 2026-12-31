@@ -1,128 +1,152 @@
-/*
-  Background service worker.
-
-  Receives typing bursts from content scripts, estimates stress here in the
-  browser (engine.js), keeps a short history of ESTIMATES ONLY (never the text),
-  shows a smoothed level on the toolbar badge and, if enabled, suggests a break
-  when stress stays high. This extension makes no network requests.
-*/
 "use strict";
 
-importScripts("model.js", "engine.js", "recent.js");
+importScripts("recent.js");
 
-const { WINDOW_MS, smooth, nextExpiry } = StressRecent;
-const HISTORY_DAYS = 30;                    // the dashboard can look back this far
-const HISTORY_MAX = 5000;                   // safety cap on stored estimates
-const NUDGE_STREAK = 3;                     // consecutive High bursts before a suggestion
-const NUDGE_COOLDOWN_MS = 30 * 60 * 1000;
-const REFRESH_ALARM = "refresh-level";
+const DAY = 86400000;
+const DEFAULTS = { history: [], lastResult: null, lastNudge: 0, nudges: false, saveSites: false };
+const BADGES = { Low: ["LOW", "#207868"], Medium: ["MED", "#9B6416"], High: ["HIGH", "#B7495C"] };
+const LEVELS = Object.keys(BADGES);
+const local = chrome.storage.local;
+const session = chrome.storage.session;
 
-const BADGE = {
-  Low: { text: "LOW", color: "#0F766E" },
-  Medium: { text: "MED", color: "#B7791F" },
-  High: { text: "HIGH", color: "#B3123F" },
-};
-
-const DEFAULTS = {
-  enabled: true,
-  pausedSites: [],
-  nudges: true,
-  history: [],
-  lastResult: null,
-  lastNudge: 0,
-};
-
-chrome.runtime.onInstalled.addListener(async () => {
-  const current = await chrome.storage.local.get(null);
-  const missing = Object.fromEntries(
-    Object.entries(DEFAULTS).filter(([k]) => !(k in current)));
-  await chrome.storage.local.set(missing);
-  await refreshBadge();
-});
-chrome.runtime.onStartup.addListener(refreshBadge);
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === REFRESH_ALARM) refreshBadge();
-});
-
-chrome.runtime.onMessage.addListener((msg) => {
-  if (msg && msg.type === "burst") handleBurst(msg);
-  if (msg && msg.type === "refreshBadge") refreshBadge();
-  return false;
-});
-
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.enabled) refreshBadge();
-});
-
-/* ------------------------------------------------------------------ */
-
-function pruneHistory(history, now = Date.now()) {
-  const oldest = now - HISTORY_DAYS * 24 * 60 * 60 * 1000;
-  return history.filter((h) => h.t >= oldest).slice(-HISTORY_MAX);
+// A burst, a deletion and the expiry alarm can all arrive at once. Serialize
+// read-modify-write operations so an older snapshot cannot undo a deletion.
+let queue = local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+function enqueue(fn) {
+  const job = queue.then(fn);
+  queue = job.catch(() => console.warn("Cadence could not complete a local operation."));
+  return job;
 }
 
-async function setBadge(text, color) {
-  await chrome.action.setBadgeText({ text });
-  if (color) await chrome.action.setBadgeBackgroundColor({ color });
-}
-
-async function refreshBadge() {
-  const s = await chrome.storage.local.get(DEFAULTS);
-  // Wake again when the oldest recent estimate expires, so the badge cannot go stale.
-  const expiry = s.enabled ? nextExpiry(s.history) : null;
-  if (expiry) chrome.alarms.create(REFRESH_ALARM, { when: expiry + 1000 });
-  else chrome.alarms.clear(REFRESH_ALARM);
-  if (!s.enabled) return setBadge("OFF", "#8B9AA8");
-  const sm = smooth(s.history);
-  if (!sm) return setBadge("", null);
-  return setBadge(BADGE[sm.label].text, BADGE[sm.label].color);
-}
-
-async function handleBurst(msg) {
-  const s = await chrome.storage.local.get(DEFAULTS);
-  if (!s.enabled || s.pausedSites.includes(msg.site)) return;
-
-  const data = StressEngine.predict(msg.text, msg.events);
-  const est = data.fused;
-  // Typing alone, and unsure: too weak to store, show or count towards the break nudge.
-  if (!est || (!data.text && data.typing && data.typing.unclear)) return refreshBadge();
-
-  const entry = {
-    t: Date.now(),
-    site: msg.site,
-    label: est.label,
-    probs: est.probs,
-    method: data.typing && data.text ? "late fusion" : "single modality",
-    validated: !!est.validated,
-    typingModel: data.typing ? { label: data.typing.label, probs: data.typing.probs, source: data.typing.source, unclear: data.typing.unclear } : null,
-    textModel: data.text ? { label: data.text.label, probs: data.text.probs, source: data.text.source } : null,
-    keys: msg.presses,
-  };
-  // A month of history is kept compact: per-model detail stays in lastResult only.
-  const { typingModel, textModel, ...compact } = entry;
-  const history = pruneHistory([...s.history, compact]);
-  const smoothed = smooth(history);
-  await chrome.storage.local.set({
-    history,
-    lastResult: { ...entry, smoothed },
+chrome.runtime.onInstalled.addListener(({ reason }) => enqueue(async () => {
+  // Automatic collection and default-on nudges from 2.x do not carry over.
+  await local.remove(["enabled", "pausedSites"]);
+  if (!(await chrome.permissions.contains({ permissions: ["notifications"] }))) {
+    await local.set({ nudges: false });
+  }
+  await refresh();
+  if (reason === "install") await chrome.tabs.create({ url: "dashboard.html" });
+}));
+chrome.runtime.onStartup.addListener(() => enqueue(refresh));
+chrome.alarms.onAlarm.addListener(({ name }) => {
+  if (name === "refresh-level") enqueue(refresh);
+});
+chrome.permissions.onRemoved.addListener(({ permissions }) => {
+  if (permissions?.includes("notifications")) enqueue(() => local.set({ nudges: false }));
+});
+chrome.tabs.onRemoved.addListener(id => enqueue(() => session.remove(String(id))));
+// Also drop a grant on reload if the old document was discarded without pagehide.
+chrome.tabs.onUpdated.addListener((id, change) => {
+  if (change.status === "loading") enqueue(async () => {
+    const doc = (await session.get(String(id)))[id];
+    if (doc && !await sendToPage(id, doc, "status").catch(() => false)) await session.remove(String(id));
   });
-  await refreshBadge();
-  await maybeNudge(history, s);
+});
+
+function prune(history, now) {
+  return history.filter(h => h.t > now - 30 * DAY && h.t <= now).slice(-5000);
 }
 
-async function maybeNudge(history, s) {
-  if (!s.nudges) return;
+async function refresh() {
+  const s = await local.get(DEFAULTS);
   const now = Date.now();
-  if (now - s.lastNudge < NUDGE_COOLDOWN_MS) return;
-  const recent = history.filter((h) => now - h.t <= WINDOW_MS).slice(-NUDGE_STREAK);
-  if (recent.length < NUDGE_STREAK || !recent.every((h) => h.label === "High")) return;
-  await chrome.storage.local.set({ lastNudge: now });
-  chrome.notifications.create(`nudge-${now}`, {
-    type: "basic",
-    iconUrl: "icons/icon128.png",
-    title: "Time for a short break?",
-    message: "Your recent typing suggests elevated stress. A few minutes away from the screen might help.",
-    contextMessage: "Estimate from a student research prototype",
-    priority: 0,
-  });
+  const history = prune(s.history, now);
+  const lastResult = history.at(-1)?.t === s.lastResult?.t ? s.lastResult : null;
+  if (history.length !== s.history.length || lastResult !== s.lastResult) {
+    await local.set({ history, lastResult });
+  }
+  if (s.lastNudge && s.lastNudge <= now - 30 * DAY) await local.remove("lastNudge");
+  const level = StressRecent.smooth(history, now);
+  const [text, color] = level ? BADGES[level.label] : [""];
+  if (color) await chrome.action.setBadgeBackgroundColor({ color });
+  await chrome.action.setBadgeText({ text });
+  // Retention must also work when no new estimates arrive.
+  const expiry = StressRecent.nextExpiry(history, now) ?? (history[0]?.t + 30 * DAY);
+  if (expiry) await chrome.alarms.create("refresh-level", { when: expiry + 1000 });
+  else await chrome.alarms.clear("refresh-level");
 }
+
+// Whitelist the numeric model outputs. Never persist a message or DOM data.
+function modelPart(part) {
+  if (!part) return null;
+  const probs = Object.fromEntries(LEVELS.map(l => [l, part.probs[l]]));
+  const values = Object.values(probs);
+  if (values.some(p => !Number.isFinite(p) || p < 0 || p > 1) ||
+      Math.abs(values.reduce((a,b) => a+b) - 1) > 1e-6) throw Error("Invalid estimate");
+  const label = LEVELS.reduce((a,b) => probs[b] > probs[a] ? b : a);
+  return { label, probs, unclear: !!part.unclear };
+}
+
+async function save(result, host) {
+  const fused = modelPart(result.fused);
+  const typingModel = modelPart(result.typing);
+  const textModel = modelPart(result.text);
+  if (!fused || !textModel) throw Error("Incomplete estimate");
+  const s = await local.get(DEFAULTS);
+  const t = Date.now();
+  const site = !host ? "Check-in" : s.saveSites ? host : "Private page";
+  const entry = { t, site, label: fused.label, probs: fused.probs };
+  const history = prune([...s.history, entry], t);
+  await local.set({ history, lastResult: { ...entry, typingModel, textModel } });
+  await refresh();
+  if (!host || !s.nudges || t - s.lastNudge < 1800000) return;
+  const recent = history.slice(-3);
+  if (recent.length === 3 && recent.every(h =>
+    h.site !== "Check-in" && h.label === "High" && t - h.t <= StressRecent.WINDOW_MS)) {
+    await chrome.notifications.create("cadence-break", {
+      type: "basic", iconUrl: "icons/icon128.png", title: "Time for a short break?",
+      message: "You’ve been writing for a while. Take a moment to pause if you’d like.",
+    }).then(() => local.set({ lastNudge: t })).catch(() => local.set({ nudges: false }));
+  }
+}
+
+const sendToPage = (id, documentId, type, origin) =>
+  chrome.tabs.sendMessage(id, { type, origin }, { documentId });
+
+async function stop(id) {
+  const key = String(id);
+  const doc = (await session.get(key))[key];
+  await session.remove(key);
+  if (doc) await sendToPage(id, doc, "stop").catch(() => {});
+}
+
+async function route(msg, sender) {
+  if (sender.id !== chrome.runtime.id) return;
+  const id = sender.tab?.id;
+  if (sender.url?.startsWith(chrome.runtime.getURL(""))) {
+    switch (msg.type) {
+      case "start": {
+        if (!/^https?:\/\//.test(msg.origin)) throw Error("Not a web page");
+        const [{ documentId }] = await chrome.scripting.executeScript({
+          target: { tabId: msg.tabId }, files: ["model.js", "engine.js", "content.js"],
+        });
+        if (!await sendToPage(msg.tabId, documentId, "start", msg.origin)) throw Error("Page changed");
+        try {
+          await session.set({ [msg.tabId]: documentId });
+        } catch (error) {
+          await sendToPage(msg.tabId, documentId, "stop").catch(() => {});
+          throw error;
+        }
+        return true;
+      }
+      case "stop": return stop(msg.tabId);
+      case "stopAll": {
+        const ids = Object.keys(await session.get(null));
+        return Promise.all(ids.map(key => stop(Number(key))));
+      }
+      case "checkin": return save(msg.result, null);
+      case "clear":
+        await local.set({ history: [], lastResult: null, lastNudge: 0 });
+        return refresh();
+    }
+  }
+  if (sender.frameId !== 0 || !sender.documentId ||
+      (await session.get(String(id)))[id] !== sender.documentId) return;
+  if (msg.type === "end") return session.remove(String(id));
+  if (msg.type === "estimate") return save(msg.result, new URL(sender.url).hostname);
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  enqueue(() => route(msg, sender)).then(() => reply({ ok: true }), () => reply({ ok: false }));
+  return true;
+});

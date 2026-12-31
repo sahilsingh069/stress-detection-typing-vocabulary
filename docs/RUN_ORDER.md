@@ -174,11 +174,12 @@ No server is needed:
 
 1. Chrome → `chrome://extensions` → turn on **Developer mode**.
 2. **Load unpacked** → select the project's `extension/` folder.
-3. Pin it (puzzle-piece icon → pin **Stress Estimator**).
+3. Pin **Cadence** in the extensions menu. Choose **Check-in** to try the example.
+4. For live feedback, enable **Analyze this page** in the popup on a regular website.
+   Type at least 15 keys and three English words in a text area, then pause for two seconds.
+   Reloading the document ends analysis.
 
-Type in any text box on any website and pause for 2 seconds: the toolbar badge
-shows LOW / MED / HIGH. Click it for details and controls. Full guide:
-`extension/README.md`.
+See [extension/README.md](../extension/README.md) for details and [the release guide](chrome/RELEASE.md) for packaging.
 
 ---
 

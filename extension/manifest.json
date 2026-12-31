@@ -1,34 +1,20 @@
 {
   "manifest_version": 3,
-  "name": "Stress Estimator (typing + vocabulary)",
-  "short_name": "Stress Estimator",
-  "version": "2.0.1",
-  "description": "Research prototype: estimates stress from how and what you type. Everything runs in your browser; nothing is sent anywhere.",
+  "name": "Cadence – Typing Stress Estimator",
+  "short_name": "Cadence",
+  "version": "3.0.0",
+  "description": "Explore stress signals in English writing and typing rhythm. Run private check-ins or enable a page, with local history.",
   "permissions": [
     "storage",
     "alarms",
-    "notifications",
-    "activeTab"
+    "activeTab",
+    "scripting"
   ],
   "background": {
     "service_worker": "background.js"
   },
-  "content_scripts": [
-    {
-      "matches": [
-        "<all_urls>"
-      ],
-      "js": [
-        "content.js"
-      ],
-      "all_frames": true,
-      "match_about_blank": true,
-      "match_origin_as_fallback": true,
-      "run_at": "document_start"
-    }
-  ],
   "action": {
-    "default_title": "Stress Estimator",
+    "default_title": "Cadence",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
@@ -41,5 +27,17 @@
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
+  },
+  "minimum_chrome_version": "116",
+  "optional_permissions": [
+    "notifications"
+  ],
+  "incognito": "not_allowed",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'"
+  },
+  "options_ui": {
+    "page": "dashboard.html",
+    "open_in_tab": true
   }
 }

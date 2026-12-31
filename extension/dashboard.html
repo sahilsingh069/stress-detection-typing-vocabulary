@@ -3,20 +3,81 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Stress History</title>
+<title>Cadence · Check-in</title>
 <link rel="icon" href="icons/icon32.png">
+<link rel="stylesheet" href="base.css">
 <link rel="stylesheet" href="dashboard.css">
 </head>
 <body>
-<main>
-  <header>
-    <div>
-      <h1>Stress History</h1>
-      <p class="sub">Estimated from your typing. Research prototype, not a medical tool.</p>
-    </div>
-    <button id="clear" class="ghost">Delete all history</button>
-  </header>
-
+<header><div class="shell row">
+  <a class="brand" href="#checkin"><img src="icons/icon48.png" alt="">Cadence</a>
+  <nav aria-label="Main">
+    <a href="#checkin" data-icon="pen-line">Check-in</a>
+    <a href="#history" data-icon="chart-no-axes-column">History</a>
+    <a href="#settings" data-icon="sliders-horizontal">Settings</a>
+  </nav>
+  <a class="private" href="#privacy" data-icon="shield-check">On-device only</a>
+</div></header>
+<main class="shell">
+<section id="checkin" hidden>
+  <div class="lake banner">
+    <div class="inline date" data-icon="calendar-days"><span id="date"></span></div>
+    <h1>How are you feeling?</h1>
+    <p>Explore stress signals in your words and typing rhythm.</p>
+  </div>
+  <div class="workspace">
+    <section class="panel editor">
+      <div class="row">
+        <h2 data-icon="notebook-pen"><label for="journal">Your check-in</label></h2>
+        <button class="ghost" id="sample" data-icon="sparkles">Try a sample</button>
+      </div>
+      <div class="paper">
+        <textarea id="journal" maxlength="3000" placeholder="Write a few sentences in English about your day…" spellcheck="false" autocomplete="off" aria-describedby="requirements"></textarea>
+        <div class="row small">
+          <div class="inline"><span id="words">0 words</span><span>·</span><span id="keys">0 keystrokes</span></div>
+          <button class="ghost" id="reset" data-icon="rotate-ccw">Clear</button>
+        </div>
+      </div>
+      <div class="row run">
+        <p id="requirements" class="small">Use at least 3 words.<br>Type 15 keys in one burst for rhythm.</p>
+        <button class="primary" id="analyze" data-icon="arrow-right">Analyze</button>
+      </div>
+    </section>
+    <section class="panel results">
+      <div class="row">
+        <h2 data-icon="activity">Stress estimate</h2>
+        <button class="ghost" id="help" aria-label="How the estimate works" data-icon="info"></button>
+      </div>
+      <div class="meter" aria-live="polite">
+        <svg viewBox="0 0 260 142" aria-hidden="true">
+          <g id="ticks" stroke-width="3.4" stroke-linecap="round"></g>
+          <circle id="pointer" cx="130" cy="20" r="7" fill="#30284e" stroke="white" stroke-width="3" visibility="hidden"/>
+        </svg>
+        <strong id="reading">—</strong><span id="level">Waiting for input</span>
+      </div>
+      <div class="signals">
+        <div class="row"><span class="inline" data-icon="file-text">Vocabulary</span><b id="text">—</b></div>
+        <div class="row"><span class="inline" data-icon="keyboard">Typing rhythm</span><b id="typing">—</b></div>
+      </div>
+      <button id="save" class="action" data-icon="save" hidden>Save to history</button>
+      <p class="small" role="status" id="feedback"></p>
+    </section>
+  </div>
+  <div class="below row">
+    <span class="inline small" data-icon="lock-keyhole">Your writing stays in this tab. Only estimates you save go into history.</span>
+    <button class="ghost" id="how" data-icon="arrow-up-right">How it works</button>
+  </div>
+</section>
+<dialog id="about" aria-labelledby="about-title">
+  <h2 id="about-title">How Cadence works</h2>
+  <p>The vocabulary model looks at English words and sentiment. It learned from Reddit posts in the Dreaddit dataset, so short messages and other writing styles can give misleading results.</p>
+  <p>A pause of two seconds starts a new burst. Cadence uses up to 400 keys from the latest burst. The rhythm model uses the gaps between key presses and the share of backspaces. On short bursts from new people it performed at chance. “Unclear” means no class reached 50%.</p>
+  <p>With both signals, vocabulary gets 75% weight and rhythm gets 25%. The label is the strongest class. The score runs from 0 to 100 and combines the High weight with half the Medium weight. It does not measure your actual stress level.</p>
+  <p>To use Cadence on a website, open the toolbar popup and enable that page. It stops on reload or when you leave the document.</p>
+  <form method="dialog"><button class="primary">Got it</button></form>
+</dialog>
+<section id="history" hidden>
+  <div class="row title"><h1>Estimate history</h1><button id="clear" class="danger" data-icon="trash-2">Delete history</button></div>
   <div class="filters" role="group" aria-label="Period">
     <button data-range="today">Today</button>
     <button data-range="yesterday">Yesterday</button>
@@ -31,7 +92,10 @@
 
   <p class="warn" id="caveat" hidden></p>
 
-  <p class="empty panel" id="empty" hidden></p>
+  <div class="empty panel" id="empty" hidden>
+    <h2 data-icon="chart-spline">No estimates here yet</h2>
+    <p id="emptyMessage"></p><a href="#checkin" class="action primary">Start a check-in</a>
+  </div>
 
   <div id="content">
     <div class="top">
@@ -44,7 +108,7 @@
         <div class="delta" id="delta"></div>
         <div class="mix" id="mix"></div>
         <div class="legend" id="mixLegend"></div>
-        <p class="note">Score: the chance of High plus half the chance of Medium, averaged over your estimates.</p>
+        <p class="note">The score averages the High weight plus half the Medium weight.</p>
       </section>
       <section class="panel" aria-label="What stands out">
         <h2>What stands out</h2>
@@ -64,13 +128,13 @@
 
     <div class="pair" id="pair">
       <section class="panel" id="sitePanel">
-        <h2>By site</h2>
-        <p class="hint">Highest first. Faded and listed last: fewer than 3 estimates. Click a site to filter this page.</p>
+        <h2>By source</h2>
+        <p class="hint">Highest first. Faded rows have fewer than 3 estimates. Click a source to filter this page.</p>
         <div class="sites" id="sites"></div>
       </section>
       <section class="panel" id="heatPanel">
         <h2>By day and time</h2>
-        <p class="hint">Average score, all selected days combined. Stronger blue is higher. Blank: no estimates.</p>
+        <p class="hint">Average score, all selected days combined. Darker cells show higher scores. Blank cells have no estimates.</p>
         <div class="heatwrap"><table class="heat" id="heat"></table></div>
         <div class="legend" id="heatLegend"></div>
       </section>
@@ -86,13 +150,33 @@
     </section>
   </div>
 
-  <footer>
-    Only estimates are stored (level, probabilities, site name, time), on this computer, for
-    30 days. Never what you typed.
-  </footer>
+</section>
+<section id="settings" hidden>
+  <div class="title"><h1>Settings</h1></div>
+  <div class="panel preferences">
+    <h2 data-icon="globe">Website check-ins</h2>
+    <p>Use the Cadence toolbar button to start analysis on an individual page. Page estimates are saved automatically. Reloading the page ends the session.</p>
+    <label class="row"><span><b>Include site names in history</b><small>Save hostnames with future page estimates. Turning this off leaves past entries unchanged.</small></span><input type="checkbox" class="switch" id="saveSites"></label>
+    <label class="row"><span><b>Suggest a break</b><small>Get a notification after three consecutive High page estimates within 10 minutes, at most once every 30 minutes.</small></span><input type="checkbox" class="switch" id="nudges"></label>
+    <div class="row"><span><b>Active pages</b><small id="activeCount"></small></span><button id="stopAll">Stop all pages</button></div>
+    <div class="row"><span><b>Clear local history</b><small>Delete all estimates, including any saved site names.</small></span><button class="danger" id="delete" disabled data-icon="trash-2">Delete history</button></div>
+    <p id="notice" role="status"></p>
+  </div>
+  <div class="panel preferences" id="privacy">
+    <h2 data-icon="shield-check">Privacy</h2>
+    <p>Cadence processes writing and key timing locally. It sends no data to a server. The extension stores estimates and preferences in this Chrome profile. It keeps up to 5,000 estimates for 30 days, with expired entries removed when Chrome is running.</p>
+    <p>Only start page analysis where you are comfortable processing new typing. Cadence skips standard password and payment fields, but custom fields can be mislabeled. Avoid sensitive pages. The site itself can still see what you type there.</p>
+    <a href="privacy.html" class="inline" data-icon="arrow-up-right">Read the privacy policy</a>
+  </div>
+</section>
+<footer>Cadence is a student research project for self-reflection. Its estimates are experimental and cannot diagnose stress.</footer>
 </main>
 <div class="tooltip" id="tooltip" role="status" hidden></div>
+<script src="model.js"></script>
+<script src="engine.js"></script>
+<script src="ui.js"></script>
 <script src="dashboard-data.js"></script>
 <script src="dashboard.js"></script>
+<script src="checkin.js"></script>
 </body>
 </html>

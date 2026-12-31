@@ -2,7 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
-const ANY_UNVALIDATED = "Includes estimates from models not validated yet, so read this as a demonstration, not a measurement.";
+const ANY_UNVALIDATED = "These scores are experimental. Short typing samples are especially unreliable.";
 const HEAT_STEPS = [[0, 20], [20, 40], [40, 60], [60, 80], [80, 101]];
 const NICE_MINUTES = [1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360];
 let history = [];
@@ -237,7 +237,7 @@ function renderSites(rows) {
   const host = $("sites");
   host.replaceChildren();
   const head = html("div", "siterow sitehead", undefined, host);
-  ["Site", "", "Score", "Est."].forEach((t, i) => html("span", i > 1 ? "value" : "name", t, head));
+  ["Source", "", "Score", "Est."].forEach((t, i) => html("span", i > 1 ? "value" : "name", t, head));
   rows.forEach((r) => {
     const row = html(r.isOther ? "div" : "button", `siterow${r.n < MIN_RELIABLE ? " thin" : ""}`, undefined, host);
     if (!r.isOther) {
@@ -333,6 +333,10 @@ function renderLegend(single, count) {
 /* --------------------------------------------------------------- page */
 
 function render() {
+  $("delete").disabled = $("clear").disabled = !history.length;
+  if (!history.length) activeSite = null;
+  if ($("history").hidden) return;
+  hideTip();
   const { start, end } = period;
   $("from").value = toInput(start);
   $("to").value = toInput(end - 1);
@@ -344,7 +348,7 @@ function render() {
   const chip = $("siteChip");
   chip.hidden = !activeSite;
   chip.textContent = activeSite ? `${activeSite}  ✕` : "";
-  chip.title = "Show all sites";
+  chip.title = "Show all sources";
 
   const days = dayCount(start, end);
   const entries = inRange(history, start, end, activeSite);
@@ -355,9 +359,9 @@ function render() {
   $("caveat").textContent = ANY_UNVALIDATED;
   $("content").hidden = !s.n;
   $("empty").hidden = !!s.n;
-  $("empty").textContent = activeSite
+  $("emptyMessage").textContent = activeSite
     ? `No estimates from ${activeSite} in this period.`
-    : "No estimates in this period. Type in any text box, then pause for a moment.";
+    : "Save a check-in or choose a different date range.";
   if (!s.n) { hideTip(); return; }
 
   // overall
@@ -367,7 +371,7 @@ function render() {
   const diff = Math.round(s.avg) - Math.round(before.avg);
   $("delta").textContent = before.n >= MIN_RELIABLE && s.n >= MIN_RELIABLE
     ? `${diff === 0 ? "Same as" : `${diff > 0 ? "▲" : "▼"} ${Math.abs(diff)} ${diff > 0 ? "above" : "below"}`} ${previousName(days)}`
-    : `No comparison: fewer than ${MIN_RELIABLE} estimates ${before.n < MIN_RELIABLE ? `from ${previousName(days)}` : "in this period"}`;
+    : `No comparison with fewer than ${MIN_RELIABLE} estimates ${before.n < MIN_RELIABLE ? `from ${previousName(days)}` : "in this period"}`;
   renderMix(s);
 
   // sentences
@@ -380,7 +384,7 @@ function render() {
       ? `Only ${plural(s.n, "estimate")} so far. Patterns appear here from ${MIN_RELIABLE} on.`
       : `No difference of ${MIN_DIFF}+ points stands out yet.`, list);
   }
-  $("insightNote").textContent = `Called out only for ${MIN_DIFF}+ points and ${MIN_RELIABLE}+ estimates. A pattern here may be chance, and it does not show what caused it.`;
+  $("insightNote").textContent = `Comparisons need at least ${MIN_RELIABLE} estimates in each group. Patterns can occur by chance.`;
 
   // tiles
   const peak = entries.reduce((a, b) => (scoreOf(b) > scoreOf(a) ? b : a));
@@ -393,9 +397,9 @@ function render() {
     tile("Estimates", String(s.n), days <= 1 ? (s.n > 1 ? `${clock(entries[0].t)} to ${clock(entries[s.n - 1].t)}` : clock(entries[0].t)) : `on ${new Set(entries.map((h) => startOfDay(h.t))).size} of ${days} days`),
     tile("Highest reading", toScore(scoreOf(peak)), `${whenPeak}, ${peak.site}`),
     realSites.length < 2
-      ? tile("Site", realSites[0] ? realSites[0].site : "—", activeSite ? "filtered" : "the only site in this period")
-      : tile("Highest site", reliable.length ? reliable[0].site : "—",
-        reliable.length ? `average ${toScore(reliable[0].avg)}, ${plural(reliable[0].n, "estimate")}` : `needs ${MIN_RELIABLE}+ estimates on a site`),
+      ? tile("Source", realSites[0] ? realSites[0].site : "—", activeSite ? "filtered" : "the only source in this period")
+      : tile("Highest source", reliable.length ? reliable[0].site : "—",
+        reliable.length ? `average ${toScore(reliable[0].avg)}, ${plural(reliable[0].n, "estimate")}` : `needs ${MIN_RELIABLE}+ estimates per source`),
   );
 
   // over time
@@ -404,7 +408,7 @@ function render() {
   $("timelineTitle").textContent = single ? "Through the day" : "Day by day";
   $("timelineHint").textContent = single
     ? "Each dot is one estimate. The axis covers only the time you were typing."
-    : `Average score per day. Faded: fewer than ${MIN_RELIABLE} estimates. Gaps: no estimates.`;
+    : `Daily averages fade below ${MIN_RELIABLE} estimates. Gaps mark days without estimates.`;
   renderLegend(single, s.n);
   if (single) drawDay($("timeline"), entries);
   else drawDays($("timeline"), bins);
@@ -423,7 +427,7 @@ function render() {
   // tables
   fillTable($("table"), unit === "hour" ? "Hour" : "Day", bins.filter((b) => b.n).map((b) => [b.detail, b]));
   $("siteTableWrap").hidden = !showSites;
-  if (showSites) fillTable($("siteTable"), "Site", sites.map((r) => [r.site, r]));
+  if (showSites) fillTable($("siteTable"), "Source", sites.map((r) => [r.site, r]));
   $("heatTableWrap").hidden = !showHeat;
   if (showHeat) {
     const cells = [];
@@ -443,7 +447,7 @@ function setRange(range) {
 function setCustom() {
   const { value: a } = $("from");
   const { value: b } = $("to");
-  if (!a || !b) return;
+  if (!a || !b || !$("from").validity.valid || !$("to").validity.valid) return;
   let start = fromInput(a);
   let last = fromInput(b);
   if (last < start) [start, last] = [last, start];
@@ -453,6 +457,11 @@ function setCustom() {
 }
 
 async function load() {
+  const today = startOfDay(Date.now());
+  for (const input of [$("from"), $("to")]) {
+    input.min = toInput(addDays(today, -29));
+    input.max = toInput(today);
+  }
   const s = await chrome.storage.local.get({ history: [] });
   history = s.history;
   render();
@@ -465,8 +474,10 @@ $("from").addEventListener("change", setCustom);
 $("to").addEventListener("change", setCustom);
 $("clear").addEventListener("click", async () => {
   if (!confirm("Delete all stored estimates? This cannot be undone.")) return;
-  await chrome.storage.local.set({ history: [], lastResult: null });
-  chrome.runtime.sendMessage({ type: "refreshBadge" });
+  try {
+    await command("clear");
+    $("notice").textContent = "History deleted.";
+  } catch { alert("Could not clear history. Please try again."); }
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.history) {
@@ -481,4 +492,3 @@ addEventListener("resize", () => {
 });
 
 period = periodFor("today");
-load();

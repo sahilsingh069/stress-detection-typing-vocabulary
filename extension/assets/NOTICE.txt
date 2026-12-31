@@ -1,0 +1,15 @@
+Cadence 3.0 — research prototype, UPES Dehradun
+Anshuman Tiwari, Sahil Panwar and Royal Bisht
+
+Text model trained using Dreaddit (Turcan and McKeown, 2019).
+https://aclanthology.org/D19-6213/
+Typing model fitted to keystroke bursts derived from SWELL-KW (Koldijk et al., 2014).
+https://doi.org/10.17026/dans-x55-69zp
+The SWELL-KW source dataset is credited under CC BY-NC-SA 4.0.
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+Training data and raw keystroke logs are excluded from this package.
+
+VADER sentiment lexicon (Hutto and Gilbert, 2014), via NLTK.
+The sentiment implementation adapts NLTK VADER to JavaScript. English stop
+words are exported from scikit-learn. See the accompanying license files.
+UI uses Lucide icons, DM Sans and Lora with their accompanying licenses.

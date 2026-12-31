@@ -306,5 +306,11 @@
     return { typing, text: textEst, fused };
   }
 
-  globalThis.StressEngine = { predict, vader, linguistic, textProbs, typingProbs, burstFeatures };
+  // UI guard for a model trained on English. This is a minimum input
+  // check, not language detection. Keep the trained functions unchanged.
+  function wordCount(text) {
+    return splitWords(text).filter(token => /[a-z]/i.test(token)).length;
+  }
+
+  globalThis.StressEngine = { wordCount, predict, vader, linguistic, textProbs, typingProbs, burstFeatures };
 })();

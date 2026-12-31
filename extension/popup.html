@@ -2,56 +2,36 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Stress Estimator</title>
+<title>Cadence</title>
+<link rel="stylesheet" href="base.css">
 <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <header>
-    <div>
-      <div class="title">Stress Estimator</div>
-      <div class="sub">runs in this browser · nothing is sent anywhere</div>
-    </div>
-    <label class="switch" title="Turn the extension on or off">
-      <input type="checkbox" id="enabled"><span>On</span>
-    </label>
-  </header>
-
-  <section class="now">
-    <div class="k">Recent level <span class="muted" id="window"></span></div>
-    <div class="level" id="level">—</div>
-    <div id="bars"></div>
-    <div class="muted small" id="method"></div>
-  </section>
-
-  <section>
-    <div class="k">Last burst</div>
-    <div class="split">
-      <div><div class="muted small">Typing</div><div class="mini" id="typing">—</div></div>
-      <div><div class="muted small">Text</div><div class="mini" id="text">—</div></div>
-      <div><div class="muted small">When</div><div class="mini" id="when">—</div></div>
-    </div>
-  </section>
-
-  <section>
-    <div class="k">History <span class="muted">(last 30 estimates, oldest left)</span></div>
-    <div class="strip" id="strip"></div>
-  </section>
-
-  <section class="controls">
-    <label><input type="checkbox" id="pauseSite"> Pause on <b id="site">this site</b></label>
-    <label><input type="checkbox" id="nudges"> Suggest a break when stress stays high</label>
-    <div class="row">
-      <button id="dashboard">View history</button>
-      <button id="clear" class="ghost">Clear</button>
-    </div>
-  </section>
-
-  <footer>
-    Typing in text fields is analysed <b>in this browser</b> only.
-    Password and card fields are never read. Only estimates are kept, never
-    what you typed. Research prototype, not a medical tool.
-  </footer>
-  <script src="recent.js"></script>
-  <script src="popup.js"></script>
+<header class="row">
+  <span class="brand"><img src="icons/icon48.png" alt="">Cadence</span>
+  <button class="ghost" id="settings" aria-label="Settings" data-icon="sliders-horizontal"></button>
+</header>
+<section class="lake">
+  <div class="inline" data-icon="clock-3">Last 10 minutes</div>
+  <h1 id="level" aria-live="polite">No estimate yet</h1>
+  <p id="method"></p>
+</section>
+<section id="details" hidden>
+  <div class="bars" id="bars"></div>
+  <div class="row small"><span>Last estimate</span><span id="when"></span></div>
+  <div class="row"><span>Words <b id="text"></b></span><span>Rhythm <b id="typing"></b></span></div>
+</section>
+<section class="panel">
+  <label class="row"><span><b>Analyze this page</b><small id="site"></small></span><input type="checkbox" class="switch" disabled id="active"></label>
+  <p class="small" id="message" role="status"></p>
+</section>
+<div class="row">
+  <button id="checkin" class="primary" data-icon="pen-line">Check-in</button>
+  <button id="history" data-icon="chart-no-axes-column">History</button>
+</div>
+<footer class="small inline" data-icon="shield-check">On-device only · Experimental estimates</footer>
+<script src="recent.js"></script>
+<script src="ui.js"></script>
+<script src="popup.js"></script>
 </body>
 </html>
