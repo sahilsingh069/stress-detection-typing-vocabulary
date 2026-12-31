@@ -9,26 +9,40 @@
 <body>
 <header class="row">
   <span class="brand"><img src="icons/icon48.png" alt="">Cadence</span>
-  <button class="ghost" id="settings" aria-label="Settings" data-icon="sliders-horizontal"></button>
+  <button class="ghost" id="settings" aria-label="Settings" title="Settings" data-icon="sliders-horizontal"></button>
 </header>
-<section class="lake">
-  <div class="inline" data-icon="clock-3">Last 10 minutes</div>
-  <h1 id="level" aria-live="polite">No estimate yet</h1>
-  <p id="method"></p>
-</section>
-<section id="details" hidden>
-  <div class="bars" id="bars"></div>
-  <div class="row small"><span>Last estimate</span><span id="when"></span></div>
-  <div class="row"><span>Words <b id="text"></b></span><span>Rhythm <b id="typing"></b></span></div>
-</section>
-<section class="panel">
-  <label class="row"><span><b>Analyze this page</b><small id="site"></small></span><input type="checkbox" class="switch" disabled id="active"></label>
-  <p class="small" id="message" role="status"></p>
-</section>
-<div class="row">
-  <button id="checkin" class="primary" data-icon="pen-line">Check-in</button>
-  <button id="history" data-icon="chart-no-axes-column">History</button>
-</div>
+<main>
+  <section class="lake">
+    <div class="inline" id="period" data-icon="clock-3"><span id="window">Private check-in</span></div>
+    <h1 id="level" aria-live="polite">Take a moment</h1>
+    <div class="row" id="details" hidden>
+      <span id="score"></span><span id="method"></span>
+    </div>
+    <button id="checkin" class="primary" data-icon="pen-line">Start check-in</button>
+  </section>
+
+  <details class="panel" id="latest" hidden>
+    <summary><span class="inline" data-icon="activity">Latest reading</span><span id="when"></span></summary>
+    <div class="row"><span>Vocabulary</span><b id="text"></b></div>
+    <div class="row"><span>Rhythm study</span><b id="typing"></b></div>
+    <p class="small">Only vocabulary counts toward new scores.</p>
+  </details>
+  <section class="panel" id="page">
+    <label class="row" for="active">
+      <span class="box" data-icon="globe"></span>
+      <span class="copy"><b>Analyze this page</b><small id="site"></small></span>
+      <input type="checkbox" class="switch" role="switch" disabled id="active" aria-describedby="message">
+    </label>
+    <p class="small" id="message" role="status"></p>
+  </section>
+
+  <button class="panel row" id="history">
+    <span class="box" data-icon="chart-no-axes-column"></span>
+    <span class="copy"><b>View history</b><small id="saved">Your saved estimates</small></span>
+    <span id="week" hidden aria-hidden="true"></span>
+    <span class="inline" data-icon="chevron-right"></span>
+  </button>
+</main>
 <footer class="small inline" data-icon="shield-check">On-device only · Experimental estimates</footer>
 <script src="recent.js"></script>
 <script src="ui.js"></script>

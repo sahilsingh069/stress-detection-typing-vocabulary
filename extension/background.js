@@ -3,9 +3,12 @@
 importScripts("recent.js");
 
 const DAY = 86400000;
-const DEFAULTS = { history: [], lastResult: null, lastNudge: 0, nudges: false, saveSites: false };
-const BADGES = { Low: ["LOW", "#207868"], Medium: ["MED", "#9B6416"], High: ["HIGH", "#B7495C"] };
-const LEVELS = Object.keys(BADGES);
+const DEFAULTS = {
+  history: [], lastResult: null, saveSites: false, nudges: false,
+  lastNudge: 0, lastNudgeBand: null, highOnly: false, repeatMinutes: 10,
+};
+const BADGES = { Low: ["LOW", "#207868"], Medium: ["MED", "#99600B"], High: ["HIGH", "#B7495C"] };
+const LEVELS = ["Low", "Medium", "High"];
 const local = chrome.storage.local;
 const session = chrome.storage.session;
 
@@ -55,7 +58,9 @@ async function refresh() {
   if (history.length !== s.history.length || lastResult !== s.lastResult) {
     await local.set({ history, lastResult });
   }
-  if (s.lastNudge && s.lastNudge <= now - 30 * DAY) await local.remove("lastNudge");
+  if (s.lastNudge && s.lastNudge <= now - 30 * DAY) {
+    await local.remove(["lastNudge", "lastNudgeBand"]);
+  }
   const level = StressRecent.smooth(history, now);
   const [text, color] = level ? BADGES[level.label] : [""];
   if (color) await chrome.action.setBadgeBackgroundColor({ color });
@@ -78,25 +83,47 @@ function modelPart(part) {
 }
 
 async function save(result, host) {
-  const fused = modelPart(result.fused);
   const typingModel = modelPart(result.typing);
   const textModel = modelPart(result.text);
-  if (!fused || !textModel) throw Error("Incomplete estimate");
+  if (!textModel) throw Error("Incomplete estimate");
   const s = await local.get(DEFAULTS);
   const t = Date.now();
   const site = !host ? "Check-in" : s.saveSites ? host : "Private page";
-  const entry = { t, site, label: fused.label, probs: fused.probs };
+  // Short bursts scored at chance on held-out people. Keep rhythm separate.
+  const entry = { t, site, label: StressRecent.describe(textModel.probs), probs: textModel.probs, version: "3.2" };
   const history = prune([...s.history, entry], t);
   await local.set({ history, lastResult: { ...entry, typingModel, textModel } });
+  // Alerts describe the new page reading. The badge is a rolling average.
+  if (host) await remind(entry, s);
   await refresh();
-  if (!host || !s.nudges || t - s.lastNudge < 1800000) return;
-  const recent = history.slice(-3);
-  if (recent.length === 3 && recent.every(h =>
-    h.site !== "Check-in" && h.label === "High" && t - h.t <= StressRecent.WINDOW_MS)) {
-    await chrome.notifications.create("cadence-break", {
-      type: "basic", iconUrl: "icons/icon128.png", title: "Time for a short break?",
-      message: "You’ve been writing for a while. Take a moment to pause if you’d like.",
-    }).then(() => local.set({ lastNudge: t })).catch(() => local.set({ nudges: false }));
+}
+
+function reminderDue(entry, s) {
+  if (!s.nudges || entry.label === "Low" || entry.site === "Check-in") return false;
+  if (s.highOnly && entry.label !== "High") return false;
+  if (entry.label === "High" && s.lastNudgeBand === "Medium") return true;
+  const minutes = [1, 5, 10, 30].includes(s.repeatMinutes) ? s.repeatMinutes : DEFAULTS.repeatMinutes;
+  return !s.lastNudge || entry.t - s.lastNudge >= minutes * 60000;
+}
+
+function showNotification(id, title, message) {
+  return chrome.notifications.create(id, {
+    type: "basic", iconUrl: "icons/icon128.png", title, message,
+  });
+}
+
+async function remind(entry, s) {
+  if (!reminderDue(entry, s)) return;
+  try {
+    await showNotification("cadence-break", entry.label + " signal in your latest writing",
+      entry.label === "High" ? "Would you like to take a short break?"
+        : "Your score is in the middle range. Take a moment to check in with yourself.");
+    await local.set({ lastNudge: entry.t, lastNudgeBand: entry.label });
+  } catch {
+    // A temporary delivery error should neither disable reminders nor start a cooldown.
+    if (!await chrome.permissions.contains({ permissions: ["notifications"] })) {
+      await local.set({ nudges: false });
+    }
   }
 }
 
@@ -135,8 +162,12 @@ async function route(msg, sender) {
         return Promise.all(ids.map(key => stop(Number(key))));
       }
       case "checkin": return save(msg.result, null);
+      case "testReminder":
+        if (!(await local.get({ nudges: false })).nudges) throw Error("Notifications disabled");
+        return showNotification("cadence-test", "Cadence test reminder",
+          "This is a preview. No estimate was recorded.");
       case "clear":
-        await local.set({ history: [], lastResult: null, lastNudge: 0 });
+        await local.set({ history: [], lastResult: null, lastNudge: 0, lastNudgeBand: null });
         return refresh();
     }
   }

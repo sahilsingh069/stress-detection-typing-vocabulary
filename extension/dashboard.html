@@ -23,7 +23,7 @@
   <div class="lake banner">
     <div class="inline date" data-icon="calendar-days"><span id="date"></span></div>
     <h1>How are you feeling?</h1>
-    <p>Explore stress signals in your words and typing rhythm.</p>
+    <p>Write about your day and explore your typing patterns.</p>
   </div>
   <div class="workspace">
     <section class="panel editor">
@@ -32,20 +32,30 @@
         <button class="ghost" id="sample" data-icon="sparkles">Try a sample</button>
       </div>
       <div class="paper">
-        <textarea id="journal" maxlength="3000" placeholder="Write a few sentences in English about your day…" spellcheck="false" autocomplete="off" aria-describedby="requirements"></textarea>
+        <textarea id="journal" maxlength="3000" placeholder="What’s been on your mind today?" spellcheck="false" autocomplete="off" aria-describedby="requirements"></textarea>
         <div class="row small">
           <div class="inline"><span id="words">0 words</span><span>·</span><span id="keys">0 keystrokes</span></div>
           <button class="ghost" id="reset" data-icon="rotate-ccw">Clear</button>
         </div>
       </div>
+      <div class="rhythm">
+        <div class="row">
+          <span class="inline" data-icon="keyboard">Typing rhythm</span>
+          <span id="wave" aria-hidden="true"></span>
+        </div>
+        <div id="rhythmHint" class="small">Type 15 keys without a 2-second pause to see your pace.</div>
+      </div>
       <div class="row run">
-        <p id="requirements" class="small">Use at least 3 words.<br>Type 15 keys in one burst for rhythm.</p>
+        <div id="requirements" class="small">
+          <span id="progressText">Write at least 8 English words</span>
+          <progress id="progress" max="8" value="0" aria-label="Words toward the minimum"></progress>
+        </div>
         <button class="primary" id="analyze" data-icon="arrow-right">Analyze</button>
       </div>
     </section>
     <section class="panel results">
       <div class="row">
-        <h2 data-icon="activity">Stress estimate</h2>
+        <h2 data-icon="activity">Stress signal</h2>
         <button class="ghost" id="help" aria-label="How the estimate works" data-icon="info"></button>
       </div>
       <div class="meter" aria-live="polite">
@@ -55,12 +65,17 @@
         </svg>
         <strong id="reading">—</strong><span id="level">Waiting for input</span>
       </div>
+      <div class="bands" aria-label="Score ranges">
+        <span data-band="Low">Low <b>0–40</b></span>
+        <span data-band="Medium">Medium <b>41–60</b></span>
+        <span data-band="High">High <b>61–100</b></span>
+      </div>
       <div class="signals">
         <div class="row"><span class="inline" data-icon="file-text">Vocabulary</span><b id="text">—</b></div>
-        <div class="row"><span class="inline" data-icon="keyboard">Typing rhythm</span><b id="typing">—</b></div>
+        <div class="row"><span class="inline" data-icon="clock-3">Median key gap</span><b id="typing">—</b></div>
       </div>
-      <button id="save" class="action" data-icon="save" hidden>Save to history</button>
       <p class="small" role="status" id="feedback"></p>
+      <button id="save" class="action" data-icon="save" hidden>Save to history</button>
     </section>
   </div>
   <div class="below row">
@@ -70,9 +85,10 @@
 </section>
 <dialog id="about" aria-labelledby="about-title">
   <h2 id="about-title">How Cadence works</h2>
-  <p>The vocabulary model looks at English words and sentiment. It learned from Reddit posts in the Dreaddit dataset, so short messages and other writing styles can give misleading results.</p>
-  <p>A pause of two seconds starts a new burst. Cadence uses up to 400 keys from the latest burst. The rhythm model uses the gaps between key presses and the share of backspaces. On short bursts from new people it performed at chance. “Unclear” means no class reached 50%.</p>
-  <p>With both signals, vocabulary gets 75% weight and rhythm gets 25%. The label is the strongest class. The score runs from 0 to 100 and combines the High weight with half the Medium weight. It does not measure your actual stress level.</p>
+  <p id="comparison" hidden></p>
+  <p><b>Reading the dial</b> · The score shows how closely the writing resembles English posts labeled as stressed. Rounded scores of 0–40 are Low, 41–60 Medium and 61–100 High. Medium indicates a close call between two labels. These bands cannot measure your stress level.</p>
+  <p><b>Vocabulary</b> · The model uses words, short phrases, parts of words and sentiment. In a two-label test it classified 553 of 715 Dreaddit excerpts correctly. 147 of these scores fall in the Medium band. Short messages, negation and sarcasm can mislead it.</p>
+  <p><b>Rhythm</b> · We show the typical time between keys in your latest burst of up to 400 presses. The rhythm classifier performed near chance on new people, so it stays separate from your score.</p>
   <p>To use Cadence on a website, open the toolbar popup and enable that page. It stops on reload or when you leave the document.</p>
   <form method="dialog"><button class="primary">Got it</button></form>
 </dialog>
@@ -108,7 +124,7 @@
         <div class="delta" id="delta"></div>
         <div class="mix" id="mix"></div>
         <div class="legend" id="mixLegend"></div>
-        <p class="note">The score averages the High weight plus half the Medium weight.</p>
+        <p class="note">Low 0–40 · Medium 41–60 · High 61–100. These bands describe writing patterns.</p>
       </section>
       <section class="panel" aria-label="What stands out">
         <h2>What stands out</h2>
@@ -153,11 +169,32 @@
 </section>
 <section id="settings" hidden>
   <div class="title"><h1>Settings</h1></div>
+  <section class="panel preferences" id="reminders">
+    <label class="row"><span class="inline" data-icon="bell">Break reminders</span><input type="checkbox" class="switch" id="nudges" role="switch" aria-describedby="reminderInfo"></label>
+    <p id="reminderInfo">Get a reminder after the first matching website reading. Notifications show the score band and may appear on your lock screen. Private check-ins stay silent.</p>
+    <div class="alert-options">
+      <label>Notify me for
+        <select id="threshold">
+          <option value="both">Medium and High</option>
+          <option value="high">High only</option>
+        </select>
+      </label>
+      <label>Wait before repeating
+        <select id="repeatMinutes">
+          <option value="1">1 minute</option>
+          <option value="5">5 minutes</option>
+          <option value="10" selected>10 minutes</option>
+          <option value="30">30 minutes</option>
+        </select>
+      </label>
+    </div>
+    <div class="row"><small id="repeatHint">A High reading can follow a Medium reminder immediately.</small><button id="testReminder" disabled>Send test</button></div>
+    <p role="status" id="alertStatus"></p>
+  </section>
   <div class="panel preferences">
     <h2 data-icon="globe">Website check-ins</h2>
     <p>Use the Cadence toolbar button to start analysis on an individual page. Page estimates are saved automatically. Reloading the page ends the session.</p>
     <label class="row"><span><b>Include site names in history</b><small>Save hostnames with future page estimates. Turning this off leaves past entries unchanged.</small></span><input type="checkbox" class="switch" id="saveSites"></label>
-    <label class="row"><span><b>Suggest a break</b><small>Get a notification after three consecutive High page estimates within 10 minutes, at most once every 30 minutes.</small></span><input type="checkbox" class="switch" id="nudges"></label>
     <div class="row"><span><b>Active pages</b><small id="activeCount"></small></span><button id="stopAll">Stop all pages</button></div>
     <div class="row"><span><b>Clear local history</b><small>Delete all estimates, including any saved site names.</small></span><button class="danger" id="delete" disabled data-icon="trash-2">Delete history</button></div>
     <p id="notice" role="status"></p>
@@ -174,6 +211,7 @@
 <div class="tooltip" id="tooltip" role="status" hidden></div>
 <script src="model.js"></script>
 <script src="engine.js"></script>
+<script src="recent.js"></script>
 <script src="ui.js"></script>
 <script src="dashboard-data.js"></script>
 <script src="dashboard.js"></script>

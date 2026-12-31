@@ -54,8 +54,12 @@
     if (back) burst.chars.pop();
     else burst.chars.push(e.key === "Enter" ? "\n" : e.key);
     clearTimeout(timer);
-    if (burst.events.length >= 400) flush();
-    else timer = setTimeout(flush, 2000);
+    if (burst.events.length >= 400) return flush();
+    // Score a complete entry promptly. Keep the longer grace period for short
+    // fragments so a brief pause before word eight does not erase the draft.
+    const ready = burst.events.length >= STRESS_MODEL.minKeys &&
+      StressEngine.wordCount(burst.chars.join("")) >= STRESS_MODEL.minWords;
+    timer = setTimeout(flush, ready ? 1000 : 2000);
   }
 
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {

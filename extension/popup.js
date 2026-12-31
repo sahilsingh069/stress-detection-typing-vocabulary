@@ -3,40 +3,52 @@
 const $ = id => document.getElementById(id);
 let tabId, origin;
 
+function weeklyActivity(history) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const counts = Array(7).fill(0);
+  for (const { t } of history) {
+    const day = new Date(t);
+    day.setHours(0, 0, 0, 0);
+    const age = Math.round((today - day) / 86400000);
+    if (age >= 0 && age < 7) counts[6 - age]++;
+  }
+  const n = counts.reduce((a,b) => a+b, 0);
+  $("saved").textContent = n ? n + (n === 1 ? " estimate" : " estimates") + " in 7 days"
+    : history.length ? "No estimates this week" : "No saved estimates yet";
+  $("week").hidden = !n;
+  $("week").replaceChildren(...counts.map(count => {
+    const bar = document.createElement("i");
+    if (count) bar.style.height = (100 * count / Math.max(...counts)) + "%";
+    return bar;
+  }));
+}
+
 async function load() {
   const { history, lastResult } = await chrome.storage.local.get({ history: [], lastResult: null });
   const recent = StressRecent.smooth(history);
-  $("level").textContent = recent ? recent.label : "No estimate yet";
-  $("method").textContent = recent ? recent.n + (recent.n === 1 ? " reading" : " readings averaged") : "Start a private check-in";
+  $("window").textContent = recent ? "Last 10 minutes" : "Private check-in";
+  $("level").textContent = recent ? recent.label + " signal" : "Take a moment";
   $("details").hidden = !recent;
-  $("bars").replaceChildren();
-  if (!recent) return;
-  for (const label of ["Low","Medium","High"]) {
-    const row = document.createElement("div");
-    row.className = "bar";
-    const name = document.createElement("span");
-    name.textContent = label;
-    const track = document.createElement("div");
-    track.className = "track";
-    const fill = document.createElement("div");
-    const value = document.createElement("span");
-    value.textContent = fill.style.width = Math.round(recent.probs[label]*100) + "%";
-    fill.style.background = "var(--" + label.toLowerCase() + ")";
-    track.append(fill);
-    row.append(name,track,value);
-    $("bars").append(row);
+  if (recent) {
+    $("score").textContent = StressRecent.score(recent.probs) + " / 100";
+    $("method").textContent = recent.n + (recent.n === 1 ? " reading" : " readings");
   }
-  $("typing").textContent = signalLabel(lastResult?.typingModel);
-  $("text").textContent = signalLabel(lastResult?.textModel);
-  const mins = Math.floor((Date.now() - history.at(-1).t)/60000);
-  $("when").textContent = mins ? mins + " min ago" : "Just now";
+  $("latest").hidden = !recent || !lastResult;
+  if (recent && lastResult) {
+    const minutes = Math.floor((Date.now() - lastResult.t) / 60000);
+    $("when").textContent = minutes ? minutes + " min ago" : "Just now";
+    $("text").textContent = lastResult.textModel ? StressRecent.describe(lastResult.textModel.probs) : "No text";
+    $("typing").textContent = lastResult.typingModel ? signalLabel(lastResult.typingModel) : "No rhythm data";
+  }
+  weeklyActivity(history);
 }
 
 function describe(active, saveSites) {
   $("active").checked = active;
   $("message").textContent = active
-    ? "Active until reload or navigation. Type 15 keys and 3 English words in a text box, then pause for 2 seconds."
-    : "Analyze new words and key timing in text fields until reload. Save estimates" +
+    ? "Active until reload. Type at least 15 keys and 8 English words, then pause for 1 second."
+    : "Uses new words and key timing until reload. Saves estimates" +
       (saveSites ? " and the site name" : " without the site name") + " locally. Avoid sensitive pages.";
 }
 
@@ -45,12 +57,12 @@ async function init() {
   const url = tab?.url && new URL(tab.url);
   if (!url || !/^https?:$/.test(url.protocol) || url.hostname === "chromewebstore.google.com") {
     $("site").textContent = "Unavailable on this tab";
-    $("message").textContent = "Open a regular website to enable page analysis, or use a private check-in below.";
+    $("message").textContent = "Open a website to use page analysis. You can still write a private check-in here.";
     return;
   }
   origin = url.origin;
   tabId = tab.id;
-  $("site").textContent = url.hostname;
+  $("site").textContent = $("site").title = url.hostname;
   const { saveSites } = await chrome.storage.local.get({ saveSites: false });
   const active = await chrome.tabs.sendMessage(tabId, { type:"status" }, { frameId:0 }).catch(() => false);
   describe(!!active, saveSites);
@@ -69,7 +81,7 @@ async function init() {
 }
 
 for (const page of ["checkin","history","settings"]) {
-  $(page).onclick = () => chrome.tabs.create({ url: "dashboard.html#" + page });
+  $(page).onclick = () => chrome.tabs.create({ url: "dashboard.html#" + (page === "history" ? "week" : page) });
 }
 chrome.storage.onChanged.addListener((_,area) => { if (area === "local") load(); });
 init();

@@ -10,6 +10,20 @@
   const COUNT = 5;                    // average of the last N bursts
   const LEVELS = ["Low", "Medium", "High"];
 
+  // Retain half of Medium only for earlier versions' three-way probabilities.
+  function score(probs) {
+    return Math.round(100 * (probs.High + 0.5 * (probs.Medium || 0)));
+  }
+
+  // These are display bands for the rounded score, not three training labels.
+  function band(value) {
+    return value <= 40 ? "Low" : value <= 60 ? "Medium" : "High";
+  }
+
+  function describe(probs) {
+    return band(score(probs));
+  }
+
   function recentOf(history, now = Date.now()) {
     return history.filter((h) => now - h.t <= WINDOW_MS).slice(-COUNT);
   }
@@ -20,7 +34,7 @@
     const probs = Object.fromEntries(LEVELS.map((l) => [
       l, recent.reduce((s, h) => s + (h.probs[l] || 0), 0) / recent.length,
     ]));
-    const label = LEVELS.reduce((a, b) => (probs[b] > probs[a] ? b : a));
+    const label = describe(probs);
     return { label, probs, n: recent.length };
   }
 
@@ -30,5 +44,5 @@
     return recent.length ? Math.min(...recent.map((h) => h.t)) + WINDOW_MS : null;
   }
 
-  globalThis.StressRecent = { WINDOW_MS, smooth, nextExpiry };
+  globalThis.StressRecent = { WINDOW_MS, smooth, nextExpiry, score, describe, band };
 })();

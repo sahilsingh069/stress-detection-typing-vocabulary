@@ -148,7 +148,16 @@
     if (bi >= 0) sentiments = sentiments.map((v, k) => (k < bi ? v * 0.5 : k > bi ? v * 1.5 : v));
     if (!sentiments.length) return { neg: 0, neu: 0, pos: 0, compound: 0 };
 
-    let total = sum(sentiments);
+    // CPython 3.12+ uses compensated summation. A tiny residual can
+    // change which direction VADER applies punctuation emphasis.
+    let total = 0;
+    let correction = 0;
+    for (const v of sentiments) {
+      const next = total + v;
+      correction += Math.abs(total) >= Math.abs(v) ? (total - next) + v : (v - next) + total;
+      total = next;
+    }
+    total += correction;
     const ep = Math.min((text.match(/!/g) || []).length, 4) * 0.292;
     const qs = (text.match(/\?/g) || []).length;
     const amp = ep + (qs > 1 ? (qs <= 3 ? qs * 0.18 : 0.96) : 0);
@@ -173,7 +182,7 @@
   /* ------------------------------------------------------------ text */
   const T = M.text;
   const TERMS = new Map(Object.entries(T.terms));
-  const STOP = new Set(T.stop);
+  const CHARS = new Map(Object.entries(T.chars));
   const WORDS = Object.fromEntries(Object.entries(T.words).map(([k, v]) => [k, new Set(v)]));
 
   function linguistic(text) {
@@ -198,23 +207,41 @@
       caps_ratio: chars.filter(isUpper).length / size };
   }
 
-  function tfidfScore(text) {
-    const words = (text.toLowerCase().match(/[\p{L}\p{M}\p{N}_]{2,}/gu) || []).filter((w) => !STOP.has(w));
-    const counts = new Map();
-    const add = (g) => { if (TERMS.has(g)) counts.set(g, (counts.get(g) || 0) + 1); };
-    words.forEach((w, i) => {
-      add(w);
-      if (i + 1 < words.length) add(`${w} ${words[i + 1]}`);
-    });
+  function weightedScore(terms, counts) {
     let norm = 0;
     let score = 0;
-    counts.forEach((c, g) => {
-      const [idf, weight] = TERMS.get(g);
-      const v = (1 + Math.log(c)) * idf;
+    counts.forEach((count, term) => {
+      const [idf, weight] = terms.get(term);
+      const v = (1 + Math.log(count)) * idf;
       norm += v * v;
       score += v * weight;
     });
     return norm > 0 ? score / Math.sqrt(norm) : 0;
+  }
+
+  function tfidfScore(text) {
+    const lower = text.toLowerCase();
+    const words = lower.match(/[\p{L}\p{N}_]{2,}/gu) || [];
+    const counts = new Map();
+    const add = (terms, g) => {
+      if (terms.has(g)) counts.set(g, (counts.get(g) || 0) + 1);
+    };
+    words.forEach((w, i) => {
+      add(TERMS, w);
+      if (i + 1 < words.length) add(TERMS, w + " " + words[i + 1]);
+    });
+    const wordScore = weightedScore(TERMS, counts);
+    counts.clear();
+    // Match scikit-learn char_wb, including boundary spaces and short words.
+    for (const token of splitWords(lower)) {
+      const padded = [" ", ...token, " "];
+      for (let n = 3; n <= Math.min(padded.length, 5); n++) {
+        for (let i = 0; i + n <= padded.length; i++) {
+          add(CHARS, padded.slice(i, i+n).join(""));
+        }
+      }
+    }
+    return wordScore + weightedScore(CHARS, counts);
   }
 
   function textProbs(text) {
@@ -294,8 +321,8 @@
       ? result(typingProbs(presses.map((e) => e.t), presses.map((e) => String(e.key).toLowerCase() === "backspace")), "swell", false)
       : null;
     if (typing) typing.unclear = typing.confidence < M.unclearBelow;
-    const words = splitWords(text || "").length;
-    const textEst = words >= M.minWords ? result(textProbs(text), "dreaddit", true) : null;
+    const words = wordCount(text || "");
+    const textEst = words >= M.minWords ? result(textProbs(text), "dreaddit", false) : null;
     let fused = null;
     if (typing && textEst) {
       const w = M.typingWeight;

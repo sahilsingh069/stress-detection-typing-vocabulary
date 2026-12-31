@@ -36,7 +36,7 @@ async function run() {
     const capture = async name => {
       await dash.evaluate(() => document.fonts.ready);
       await dash.mouse.move(0,0);
-      await dash.screenshot({ path: path.join(screenshots, name + ".png") });
+      await dash.screenshot({ path: path.join(screenshots, name + ".png"), animations: "disabled" });
     };
     const nav = async name => {
       await dash.click('nav a[href="#' + name + '"]');
@@ -47,25 +47,41 @@ async function run() {
     await dash.click("#sample");
     assert.equal(await dash.isVisible("#save"), false);
     assert.equal(await dash.textContent("#text"), "Low");
+    await dash.click("#sample");
+    assert.equal(await dash.textContent("#text"), "Medium");
+    assert.equal(await dash.textContent(".bands .selected"), "Medium 41–60");
     await capture("example");
     await dash.click("#sample");
     assert.equal(await dash.textContent("#text"), "High");
     await dash.click("#reset");
     await dash.click("#analyze");
-    assert.match(await dash.textContent("#feedback"), /three English words/);
-    await dash.fill("#journal", "I enjoy this quiet day");
+    assert.match(await dash.textContent("#feedback"), /8 English words/);
+    await dash.fill("#journal", "I am not stressed");
+    await dash.click("#analyze");
+    assert.equal(await dash.isVisible("#save"),false);
+    assert.equal(await dash.textContent("#reading"),"—");
+    await dash.fill("#journal", "I enjoy this quiet day and a walk outside");
     await dash.click("#analyze");
     assert.equal(await dash.textContent("#typing"), "Too few keys");
     await dash.click("#reset");
-    const phrase = "I love taking a walk after lunch";
+    const phrase = "I love taking a long walk outside after lunch";
     await dash.locator("#journal").pressSequentially(phrase, {delay: 10});
     await dash.click("#analyze");
     assert.doesNotMatch(await dash.textContent("#typing"), /Too few|—/);
+    await dash.click("#help");
+    assert.match(await dash.textContent("#comparison"), /Rhythm alone/);
+    await dash.click("#about button");
+    const textScore = await dash.evaluate(() => StressEngine.textProbs(document.getElementById("journal").value).High);
+    assert.equal(await dash.textContent("#reading"), String(Math.round(100 * textScore)));
     await count(0);
     await dash.click("#save");
     await count(1);
     await dash.waitForFunction(() => document.querySelector("#save").hidden);
     assert.equal((await read()).history[0].site,"Check-in");
+    assert.equal((await read()).history[0].probs.High, textScore);
+    assert.deepEqual(await dash.evaluate(() =>
+      [0, 0.4, 0.4049, 0.405, 0.41, 0.5, 0.6, 0.6049, 0.605, 0.61, 1].map(High => StressRecent.describe({High}))),
+      ["Low","Low","Low","Medium","Medium","Medium","Medium","Medium","High","High","High"]);
     assert.match(await badge(), /LOW|HIGH|MED/);
 
     // Chrome's test-only action API opens the real popup with activeTab.
@@ -83,6 +99,13 @@ async function run() {
         ?.document.querySelector("#active")?.disabled === false);
       const was = await dash.evaluate(() => {
         const button = chrome.extension.getViews({type:"popup"})[0].document.querySelector("#active");
+        const doc = button.ownerDocument;
+        const latest = doc.getElementById("latest");
+        if (!latest.hidden) {
+          latest.open = true;
+          if (doc.body.offsetHeight > 600) throw Error("Expanded popup overflows Chrome");
+          latest.open = false;
+        }
         const old = button.checked;
         button.click();
         return old;
@@ -138,6 +161,8 @@ async function run() {
     await dash.locator("#heat").waitFor();
     await dash.click("button.siterow");
     await dash.click("#siteChip");
+    await dash.goto(dashURL + "#week");
+    await dash.locator('[data-range="7"].on').waitFor();
     await dash.click("summary");
     await dash.locator("#table td").first().waitFor();
     await dash.setViewportSize({width:390,height:844});
@@ -153,9 +178,91 @@ async function run() {
     await dash.locator("#empty").waitFor();
     assert.equal((await read()).lastResult,null);
     assert.equal(await badge(),"");
+    // Use the installed worker and real page. Replace only the OS delivery
+    // boundary so the test cannot put alerts on the developer's desktop.
+    await worker.evaluate(async () => {
+      globalThis.sent = [];
+      globalThis.showNotification = async (id, title, message) => {
+        globalThis.sent.push({id, title, message, time:Date.now()});
+      };
+      await chrome.storage.local.set({ nudges: true });
+    });
+    const alerts = () => worker.evaluate(() => globalThis.sent);
+    const medium = "I have a presentation tomorrow and I still need to finish writing my notes.";
+    const high = "I am worried and feel overwhelmed by the pressure at work today.";
+    const write = async (text, expected) => {
+      await page.locator("textarea").pressSequentially(text);
+      const end = Date.now();
+      await count(expected);
+      await worker.evaluate(() => queue);
+      return end;
+    };
+    await toggle(true);
+    const end = await write(medium, 1);
+    const [first] = await alerts();
+    assert.match(first.title, /^Medium/);
+    assert.equal(await badge(), "MED");
+    assert.equal((await read()).history[0].label, "Medium");
+    assert.ok(first.time - end >= 800 && first.time - end < 2000,
+      "First Medium alert should arrive after a one-second pause");
+    console.log("Last key to notification request:", first.time - end, "ms");
+    await dash.bringToFront();
+    await dash.goto(dashURL + "#history");
+    await dash.locator("#mixLegend .bg-Medium").waitFor();
+    assert.equal(await dash.textContent("#score"), "53");
+    await page.bringToFront();
+    await write(medium, 2);
+    assert.equal((await alerts()).length, 1);
+    await write(high, 3);
+    assert.equal((await alerts()).length, 2);
+    assert.match((await alerts())[1].title, /^High/);
+    assert.ok(!JSON.stringify(await alerts()).includes("127.0.0.1"));
+    await write(high, 4);
+    assert.equal((await alerts()).length, 2);
+    await dash.bringToFront();
+    await nav("settings");
+    await dash.selectOption("#threshold", "high");
+    await dash.selectOption("#repeatMinutes", "1");
+    await until(async () => (await read()).highOnly && (await read()).repeatMinutes === 1);
+    const before = (await read()).lastNudge;
+    await dash.click("#testReminder");
+    await until(async () => (await alerts()).length === 3);
+    assert.equal((await alerts())[2].id, "cadence-test");
+    assert.equal((await read()).lastNudge, before);
+    await count(4);
+    await worker.evaluate(() => chrome.storage.local.set({ lastNudge: Date.now() - 61000 }));
+    await page.bringToFront();
+    await write(medium, 5);
+    await write(phrase, 6);
+    assert.equal((await alerts()).length, 3);
+    await write(high, 7);
+    assert.equal((await alerts()).length, 4);
+    await dash.bringToFront();
+    await dash.uncheck("#nudges");
+    await until(async () => !(await read()).nudges);
+    await dash.click("#stopAll");
+    await nav("history");
+    await dash.locator("#mixLegend .bg-Medium").waitFor();
+    assert.match(await dash.textContent("#mixLegend"), /Medium .*\(3\)/);
+    dash.once("dialog", dlg => dlg.accept());
+    await dash.click("#clear");
+    await count(0);
+    assert.equal((await read()).lastNudgeBand, null);
+    const policy = await worker.evaluate(() => {
+      const now = Date.now();
+      const can = (label, elapsed, opts = {}, site = "Private page") =>
+        reminderDue({ t: now, label, site }, { ...DEFAULTS, nudges:true,
+          lastNudge:now - elapsed, lastNudgeBand:"High", ...opts });
+      return [
+        can("Low", 900000), can("Medium", 599999), can("Medium", 600000),
+        can("High", 600000, {nudges:false}), can("High", 600000, {}, "Check-in"),
+        can("High", 5000, {lastNudgeBand:"Medium"}), can("High", 5000),
+      ];
+    });
+    assert.deepEqual(policy, [false, false, true, false, false, true, false]);
     // Concurrent responses share one worker queue. Clear must win over prior saves.
     const batch = await dash.evaluate(async () => {
-      const result = StressEngine.predict("A calm and peaceful afternoon", []);
+      const result = StressEngine.predict("A calm and peaceful afternoon with my friends", []);
       const save = () => command("checkin", { result });
       await Promise.all(Array.from({length: 8}, save));
       const n = (await chrome.storage.local.get("history")).history.length;
@@ -189,7 +296,7 @@ async function run() {
     await dash.waitForURL("**/privacy.html");
     assert.match(await dash.textContent("h1"), /privacy policy/i);
     assert.deepEqual(errors,[]);
-    console.log("PASS — first run, check-ins, live popup, consent, sensitive fields, frames, privacy, reload, stop, history, responsive layout, deletion, concurrent saves, retention and privacy policy");
+    console.log("PASS — first run, check-ins, live popup, consent, sensitive fields, frames, privacy, reload, stop, history, responsive layout, alerts, cooldown, deletion, concurrent saves, retention and privacy policy");
   } finally {
     await ctx.close();
   }

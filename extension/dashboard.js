@@ -2,7 +2,10 @@
 
 const $ = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
-const ANY_UNVALIDATED = "These scores are experimental. Short typing samples are especially unreliable.";
+function displayHistory(saved) {
+  // Keep saved probabilities intact. Use today's bands when displaying earlier scores.
+  return saved.map(h => h.probs ? { ...h, label: StressRecent.describe(h.probs) } : h);
+}
 const HEAT_STEPS = [[0, 20], [20, 40], [40, 60], [60, 80], [80, 101]];
 const NICE_MINUTES = [1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360];
 let history = [];
@@ -355,8 +358,8 @@ function render() {
   const earlier = inRange(history, addDays(start, -days), start, activeSite);
   const s = stats(entries);
 
-  $("caveat").hidden = !entries.some((h) => !h.validated);
-  $("caveat").textContent = ANY_UNVALIDATED;
+  $("caveat").hidden = !entries.some(h => !h.version);
+  $("caveat").textContent = "Earlier scores may include typing rhythm. All readings use the current score bands.";
   $("content").hidden = !s.n;
   $("empty").hidden = !!s.n;
   $("emptyMessage").textContent = activeSite
@@ -463,7 +466,7 @@ async function load() {
     input.max = toInput(today);
   }
   const s = await chrome.storage.local.get({ history: [] });
-  history = s.history;
+  history = displayHistory(s.history);
   render();
 }
 
@@ -481,7 +484,7 @@ $("clear").addEventListener("click", async () => {
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.history) {
-    history = changes.history.newValue || [];
+    history = displayHistory(changes.history.newValue || []);
     render();
   }
 });

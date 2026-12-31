@@ -1,4 +1,4 @@
-Cadence 3.0 — research prototype, UPES Dehradun
+Cadence 3.2 — research prototype, UPES Dehradun
 Anshuman Tiwari, Sahil Panwar and Royal Bisht
 
 Text model trained using Dreaddit (Turcan and McKeown, 2019).
@@ -10,6 +10,6 @@ https://creativecommons.org/licenses/by-nc-sa/4.0/
 Training data and raw keystroke logs are excluded from this package.
 
 VADER sentiment lexicon (Hutto and Gilbert, 2014), via NLTK.
-The sentiment implementation adapts NLTK VADER to JavaScript. English stop
-words are exported from scikit-learn. See the accompanying license files.
+The sentiment implementation adapts NLTK VADER to JavaScript. Word and
+character TF-IDF calculations follow scikit-learn. See the accompanying license files.
 UI uses Lucide icons, DM Sans and Lora with their accompanying licenses.

@@ -57,7 +57,7 @@ class ParityTests(unittest.TestCase):
         cls.text_model, cls.ling_cols, cls.typing_model = ex.fit_models()
         texts = list(EDGE)
         if config.DREADDIT_TEST_PATH.exists():
-            texts += pd.read_csv(config.DREADDIT_TEST_PATH)["text"].astype(str).tolist()[:300]
+            texts += pd.read_csv(config.DREADDIT_TEST_PATH)["text"].astype(str).tolist()
         rng = np.random.default_rng(0)
         bursts = []
         for n in [15, 16, 25, 60, 120, 400]:

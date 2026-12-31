@@ -1,21 +1,50 @@
-body{width:374px;padding:16px 18px;display:grid;gap:14px}
-.brand{font-size:21px}
+body{width:392px;padding:0 18px;background:var(--page)}
+header{height:64px}
+.brand{font-size:21px;gap:9px}
 .brand img{width:30px}
-#settings{color:var(--ink-soft)}
-.lake{padding:18px;border-radius:16px;background-size:auto 100%;background-position:75% center;background-image:linear-gradient(90deg,#ebe7fb 10%,#ebe7fbaa 42%,transparent 82%),url(assets/lake.webp)}
-.lake .inline,.lake p{font-size:12px;font-weight:550;color:#5a5279;gap:6px}
-.lake .icon{width:14px}
-h1{font-size:26px;margin:6px 0}
-.panel{padding:15px;border-radius:15px}
-small{display:block;color:var(--ink-soft);overflow-wrap:anywhere}
-#message{margin-top:9px}
-button:not(.ghost){flex:1;padding:11px}
-footer{justify-content:center;gap:6px;font-size:12px!important}
+#settings{color:var(--ink-soft);padding:8px;border-radius:50%}
+#settings .icon{width:20px;height:20px}
+main{display:grid;gap:12px}
+.lake{padding:20px 21px;border-radius:20px;background-size:auto 100%;background-position:86% center;background-image:linear-gradient(90deg,#ebe7fb 0%,#ebe7fbea 29%,#ebe7fb55 61%,transparent 83%),url(assets/lake.webp)}
+#period{font-size:12.5px;font-weight:600;color:#544d7b;gap:6px}
+#period .icon{width:15px;height:15px}
+h1{font-size:29px;margin:5px 0 16px}
+.lake:has(#details:not([hidden])) h1{margin-bottom:3px}
+#details{justify-content:flex-start;gap:8px;margin-bottom:13px;color:#51496d;font-size:12px}
+#score{font-weight:720}
+#method{border-left:1px solid #9d98b7;padding-left:8px}
+#checkin{font-size:13px;padding:10px 15px;gap:8px}
+#checkin .icon{width:15px;height:15px}
+.panel{padding:16px;border-radius:17px}
+label{cursor:pointer}
+.panel.row,.panel .row{gap:12px;font-size:14px}
+.box{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;color:var(--accent);background:var(--tint);flex:none}
+.box .icon{width:20px;height:20px}
+#page:has(:checked) .box{color:var(--low);background:color-mix(in srgb,var(--low) 12%,transparent)}
+.copy{flex:1;min-width:0;text-align:left;line-height:1.45}
+.copy b{font-weight:660;font-size:15px;letter-spacing:-.025em}
+small{display:block;color:var(--ink-soft);overflow-wrap:anywhere;font-size:12.5px;font-weight:450}
+#message{margin-top:12px;font-size:12.5px;line-height:1.52}
+#history{width:100%}
+#history:hover{border-color:var(--score)}
+#history>.inline{color:var(--ink-faint)}
+#week{height:27px;display:flex;align-items:end;gap:4px}
+#week i{width:5px;background:var(--score);border-radius:4px;min-height:3px}
+#week i:empty:not([style]){background:var(--line-strong)}
+footer{height:46px;justify-content:center;gap:6px;width:100%;font-size:12px!important}
 footer .icon{width:15px;color:var(--low)}
-#details{padding:0 4px;font-size:13px}
-#details b{margin-left:6px}
-.bars{margin-bottom:9px;border-bottom:1px solid var(--line);padding-bottom:8px}
-.bar{display:grid;grid-template-columns:55px 1fr 42px;align-items:center;text-align:right;gap:8px;margin-bottom:3px}
-.bar span:first-child{text-align:left}
-.track{background:var(--line);border-radius:20px}
-.track div{height:6px;border-radius:inherit}
+#latest{padding:12px 16px;font-size:13px}
+#latest summary{cursor:pointer;display:flex;align-items:center;gap:8px;font-weight:610}
+#latest summary:after{content:"";width:6px;height:6px;transform:rotate(45deg);border-bottom:1.5px solid;border-right:1.5px solid;margin:-4px 3px 0 0}
+#latest[open] summary:after{transform:rotate(225deg);margin-top:2px}
+#latest .icon{color:var(--accent)}
+#when{margin-left:auto;font-size:12px;color:var(--ink-soft);font-weight:450}
+#latest .row,#latest p{margin-top:8px;font-size:12px}
+/* Fit the expanded reading in Chrome's popup without burying the history control. */
+body:has(#latest[open]) header{height:54px}
+body:has(#latest[open]) main{gap:8px}
+body:has(#latest[open]) .lake{padding-block:13px}
+body:has(#latest[open]) .panel{padding-block:10px}
+body:has(#latest[open]) footer{height:35px}
+body:has(#latest[open]) #message{margin-top:8px}
+#site{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

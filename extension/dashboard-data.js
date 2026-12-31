@@ -134,7 +134,8 @@ function verdict(s) {
   if (!s.n) return null;
   if (s.n < MIN_RELIABLE) return "Too few estimates";
   if (s.Low / s.n >= 0.6) return "Mostly low";
-  if (s.High / s.n >= 0.5) return "Mostly high";
+  if (s.Medium / s.n > 0.5) return "Mostly medium";
+  if (s.High / s.n > 0.5) return "Mostly high";
   return "Mixed";
 }
 
