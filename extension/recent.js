@@ -1,14 +1,32 @@
-/*
-  The "recent level": the average of the last few estimates from the last 10 minutes.
-  Shared by the badge and the popup, and always worked out from the time now, so an old
-  estimate can never be shown as recent.
-*/
+// Shared by the action icon, popup, check-in and history views.
 (() => {
   "use strict";
 
   const WINDOW_MS = 10 * 60 * 1000;   // estimates older than this are ignored
-  const COUNT = 5;                    // average of the last N bursts
-  const LEVELS = ["Low", "Medium", "High"];
+  const styles = {
+    Low:    { text: "LOW",  color: "#148153", heights: [2, 4, 6, 4, 2] },
+    Medium: { text: "MED",  color: "#B56900", heights: [3, 7, 10, 6, 3] },
+    High:   { text: "HIGH", color: "#CA3947", heights: [6, 10, 13, 9, 5] },
+  };
+
+  // Draw the same Cadence waveform at each display density. The amplitude
+  // changes along with the color and Chrome adds a separate text badge.
+  function icon(label, size) {
+    const { color, heights } = styles[label];
+    const ctx = new OffscreenCanvas(size, size).getContext("2d");
+    ctx.scale(size / 20, size / 20);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(0, 0, 20, 20, 5);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    heights.forEach((height, i) => {
+      ctx.beginPath();
+      ctx.roundRect(3 + i * 3, 10 - height / 2, 2, height, 1);
+      ctx.fill();
+    });
+    return ctx.getImageData(0, 0, size, size);
+  }
 
   // Retain half of Medium only for earlier versions' three-way probabilities.
   function score(probs) {
@@ -24,25 +42,12 @@
     return band(score(probs));
   }
 
-  function recentOf(history, now = Date.now()) {
-    return history.filter((h) => now - h.t <= WINDOW_MS).slice(-COUNT);
+  function latest(history, now = Date.now()) {
+    const entry = history.at(-1);
+    if (!entry || entry.t > now || now - entry.t >= WINDOW_MS) return null;
+    const label = describe(entry.probs);
+    return { label, score: score(entry.probs), t: entry.t, ...styles[label] };
   }
 
-  function smooth(history, now = Date.now()) {
-    const recent = recentOf(history, now);
-    if (!recent.length) return null;
-    const probs = Object.fromEntries(LEVELS.map((l) => [
-      l, recent.reduce((s, h) => s + (h.probs[l] || 0), 0) / recent.length,
-    ]));
-    const label = describe(probs);
-    return { label, probs, n: recent.length };
-  }
-
-  /** When the level can next change with no new typing, or null if nothing is recent. */
-  function nextExpiry(history, now = Date.now()) {
-    const recent = recentOf(history, now);
-    return recent.length ? Math.min(...recent.map((h) => h.t)) + WINDOW_MS : null;
-  }
-
-  globalThis.StressRecent = { WINDOW_MS, smooth, nextExpiry, score, describe, band };
+  globalThis.StressRecent = { WINDOW_MS, latest, icon, score, describe, band };
 })();

@@ -5,7 +5,7 @@
   if (globalThis.cadenceInstalled) return;
   globalThis.cadenceInstalled = true;
 
-  let controller, burst, timer;
+  let controller, burst, timer, previewTimer;
   const sensitive = /pass(word|code)?|secret|token|otp|one.time|verif|security|pin\b|card|credit|debit|cc-|cv[vc]|iban|account|email|e-mail|username|phone|address|postal|ssn|national.id|aadhaar|auth/i;
 
   function allowed(el) {
@@ -18,9 +18,18 @@
       .some(attr => sensitive.test(el.getAttribute(attr) || ""));
   }
 
-  function reset() {
+  function send(message) {
+    try {
+      chrome.runtime.sendMessage(message).catch(stop);
+    } catch { stop(); }
+  }
+
+  function reset(discard = true) {
     clearTimeout(timer);
+    clearTimeout(previewTimer);
+    const hadPreview = burst?.previewed;
     burst = null;
+    if (discard && hadPreview) send({ type: "discard" });
   }
 
   function stop() {
@@ -29,37 +38,64 @@
     controller = null;
   }
 
+  function preview() {
+    if (!controller || !burst || !allowed(burst.el)) return reset();
+    const reading = burst.reading;
+    if (!reading) {
+      if (burst.previewed) send({ type: "discard" });
+      burst.previewed = false;
+      return;
+    }
+    const probs = StressEngine.textProbs(reading);
+    const score = Math.round(100 * probs.High);
+    if (burst.previewed && score === burst.score) return;
+    burst.previewed = true;
+    burst.score = score;
+    send({ type: "preview", text: { probs } });
+  }
+
   function flush() {
-    const b = burst;
-    reset();
-    if (!controller || !b || b.events.length < STRESS_MODEL.minKeys || !allowed(b.el)) return;
-    const text = b.chars.join("");
-    if (StressEngine.wordCount(text) < STRESS_MODEL.minWords) return;
-    const result = StressEngine.predict(text, b.events);
-    try {
-      chrome.runtime.sendMessage({ type: "estimate", result }).catch(stop);
-    } catch { stop(); }
+    if (!controller || !burst || !allowed(burst.el)) return reset();
+    const result = StressEngine.predict(burst.chars.join(""), burst.events);
+    if (!result.text) return reset();
+    reset(false);
+    send({ type: "estimate", result });
   }
 
   function keydown(e) {
-    if (!e.isTrusted || e.repeat || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!e.isTrusted || e.isComposing || (e.repeat && e.key !== "Backspace")) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) {
+      if (["v", "x", "z", "Backspace", "Delete"].includes(e.key)) reset();
+      return;
+    }
+    if (["Home", "End", "Delete"].includes(e.key) || e.key.startsWith("Arrow")) return reset();
     if (e.key.length !== 1 && !["Backspace", "Enter"].includes(e.key)) return;
     const el = e.composedPath()[0];
     if (!chrome.runtime?.id) return stop();
     if (!allowed(el)) return reset();
     if (burst && burst.el !== el) flush();
-    burst ??= { el, events: [], chars: [] };
+    // Never read existing field text. A replacement or moved caret starts
+    // fresh so deleted words cannot influence the next statement.
+    const selected = el.isContentEditable ? !document.getSelection()?.isCollapsed
+      : el.selectionStart !== el.selectionEnd;
+    if (selected || (burst && burst.caret !== el.selectionStart)) reset();
     const back = e.key === "Backspace";
+    if (back && !burst) return;
+    burst ??= { el, events: [], chars: [] };
     burst.events.push({ ev: "down", key: back ? "Backspace" : "", t: performance.now() });
     if (back) burst.chars.pop();
     else burst.chars.push(e.key === "Enter" ? "\n" : e.key);
+    if (!burst.chars.length) return reset();
+    if (!el.isContentEditable) burst.caret = el.selectionStart + (back ? -1 : 1);
     clearTimeout(timer);
+    clearTimeout(previewTimer);
     if (burst.events.length >= 400) return flush();
-    // Score a complete entry promptly. Keep the longer grace period for short
-    // fragments so a brief pause before word eight does not erase the draft.
-    const ready = burst.events.length >= STRESS_MODEL.minKeys &&
-      StressEngine.wordCount(burst.chars.join("")) >= STRESS_MODEL.minWords;
-    timer = setTimeout(flush, ready ? 1000 : 2000);
+    // Show whole words during continuous typing, or the last word after a
+    // brief pause. Only the completed burst contributes to history.
+    burst.reading = StressEngine.readingText(burst.chars.join(""));
+    timer = setTimeout(flush, burst.reading ? 1000 : 2000);
+    if (/[\s.!?,;]/.test(e.key) || e.key === "Enter") preview();
+    else previewTimer = setTimeout(preview, 140);
   }
 
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -68,6 +104,7 @@
       controller = new AbortController();
       const { signal } = controller;
       document.addEventListener("keydown", keydown, { capture: true, signal });
+      document.addEventListener("paste", () => reset(), { capture: true, signal });
       document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); }, { signal });
       window.addEventListener("pagehide", () => {
         stop();

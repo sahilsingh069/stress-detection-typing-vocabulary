@@ -56,10 +56,19 @@ async function run() {
     await dash.click("#reset");
     await dash.click("#analyze");
     assert.match(await dash.textContent("#feedback"), /8 English words/);
-    await dash.fill("#journal", "I am not stressed");
+    await dash.fill("#journal", "I am very");
     await dash.click("#analyze");
     assert.equal(await dash.isVisible("#save"),false);
     assert.equal(await dash.textContent("#reading"),"—");
+    for (const [phrase, expected] of [
+      ["Im very panicking and streessed", "High"], ["I am not stressed", "Low"],
+      ["I am cooll", "Low"], ["I was panicking but now feeling calm", "Low"], ["I'm not calm", "High"], ["I feel relaxed now", "Low"],
+      ["I am stressed but now I feel calm", "Low"], ["I am calm but I am stressed", "High"],
+    ]) {
+      await dash.fill("#journal", phrase);
+      await dash.click("#analyze");
+      assert.equal(await dash.textContent("#text"), expected, phrase);
+    }
     await dash.fill("#journal", "I enjoy this quiet day and a walk outside");
     await dash.click("#analyze");
     assert.equal(await dash.textContent("#typing"), "Too few keys");
@@ -178,88 +187,75 @@ async function run() {
     await dash.locator("#empty").waitFor();
     assert.equal((await read()).lastResult,null);
     assert.equal(await badge(),"");
-    // Use the installed worker and real page. Replace only the OS delivery
-    // boundary so the test cannot put alerts on the developer's desktop.
-    await worker.evaluate(async () => {
-      globalThis.sent = [];
-      globalThis.showNotification = async (id, title, message) => {
-        globalThis.sent.push({id, title, message, time:Date.now()});
-      };
-      await chrome.storage.local.set({ nudges: true });
-    });
-    const alerts = () => worker.evaluate(() => globalThis.sent);
+    // A previous reading must not dilute the current indicator.
+    const manifest = await worker.evaluate(() => chrome.runtime.getManifest());
+    assert.ok(![...manifest.permissions, ...(manifest.optional_permissions || [])].includes("notifications"));
+    assert.equal(await worker.evaluate(() => chrome.action.getTitle({})), "Cadence");
     const medium = "I have a presentation tomorrow and I still need to finish writing my notes.";
     const high = "I am worried and feel overwhelmed by the pressure at work today.";
-    const write = async (text, expected) => {
-      await page.locator("textarea").pressSequentially(text);
+    const field = page.locator("textarea");
+    async function live(text, expected, priorCount) {
+      await field.pressSequentially(text);
       const end = Date.now();
+      for (let i = 0; i < 80 && await badge() !== expected; i++) await page.waitForTimeout(10);
+      await worker.evaluate(() => queue);
+      const elapsed = Date.now() - end;
+      assert.equal(await badge(), expected, text);
+      assert.ok(elapsed < 650, "Live indicator took " + elapsed + "ms");
+      const preview = await worker.evaluate(async () => (await chrome.storage.session.get("preview")).preview);
+      assert.ok(preview && !JSON.stringify(preview).includes(text));
+      assert.match(await worker.evaluate(() => chrome.action.getTitle({})), /Live preview/);
+      assert.equal(((await read()).history || []).length, priorCount);
+      console.log("Last key to " + expected + " preview:", elapsed, "ms");
+    }
+    const write = async (text, expected, label, color) => {
+      await live(text, label === "Medium" ? "MED" : label.toUpperCase(), expected - 1);
       await count(expected);
       await worker.evaluate(() => queue);
-      return end;
+      assert.equal(await worker.evaluate(async () => (await chrome.storage.session.get("preview")).preview), undefined);
+      const entry = (await read()).history.at(-1);
+      assert.equal(entry.label, label);
+      assert.equal(await badge(), label === "Medium" ? "MED" : label.toUpperCase());
+      assert.equal(await worker.evaluate(() => chrome.action.getTitle({})),
+        "Cadence · " + label + " signal · " + Math.round(100 * entry.probs.High) + "/100");
+      assert.deepEqual(await worker.evaluate(() => chrome.action.getBadgeBackgroundColor({})), color);
     };
     await toggle(true);
-    const end = await write(medium, 1);
-    const [first] = await alerts();
-    assert.match(first.title, /^Medium/);
-    assert.equal(await badge(), "MED");
-    assert.equal((await read()).history[0].label, "Medium");
-    assert.ok(first.time - end >= 800 && first.time - end < 2000,
-      "First Medium alert should arrive after a one-second pause");
-    console.log("Last key to notification request:", first.time - end, "ms");
-    await dash.bringToFront();
-    await dash.goto(dashURL + "#history");
-    await dash.locator("#mixLegend .bg-Medium").waitFor();
-    assert.equal(await dash.textContent("#score"), "53");
-    await page.bringToFront();
-    await write(medium, 2);
-    assert.equal((await alerts()).length, 1);
-    await write(high, 3);
-    assert.equal((await alerts()).length, 2);
-    assert.match((await alerts())[1].title, /^High/);
-    assert.ok(!JSON.stringify(await alerts()).includes("127.0.0.1"));
-    await write(high, 4);
-    assert.equal((await alerts()).length, 2);
+    // The first reading, a change in the same sentence and a selection
+    // replacement must all update before the burst commits to history.
+    await live("Im very panicking and streessed", "HIGH", 0);
+    await live(" but now I feel calm", "LOW", 0);
+    await field.selectText();
+    await live("I'm stressed", "HIGH", 0);
+    await field.selectText();
+    await live("I am cooll", "LOW", 0);
+    await field.selectText();
+    await field.press("Backspace");
+    await until(async () => await badge() === "");
+    await count(0);
+    await write(medium, 1, "Medium", [181,105,0,255]);
+    await write(high, 2, "High", [202,57,71,255]);
+    await write("I am not stressed anymore", 3, "Low", [20,129,83,255]);
+    // Catch a regression where a debounce only ran after typing stopped.
+    await field.pressSequentially("I am stressed ");
+    await field.pressSequentially("about", { delay: 60 });
+    assert.equal(await badge(), "HIGH");
+    await field.selectText();
+    await field.press("Backspace");
+    await until(async () => await badge() === "LOW");
+    await count(3);
     await dash.bringToFront();
     await nav("settings");
-    await dash.selectOption("#threshold", "high");
-    await dash.selectOption("#repeatMinutes", "1");
-    await until(async () => (await read()).highOnly && (await read()).repeatMinutes === 1);
-    const before = (await read()).lastNudge;
-    await dash.click("#testReminder");
-    await until(async () => (await alerts()).length === 3);
-    assert.equal((await alerts())[2].id, "cadence-test");
-    assert.equal((await read()).lastNudge, before);
-    await count(4);
-    await worker.evaluate(() => chrome.storage.local.set({ lastNudge: Date.now() - 61000 }));
-    await page.bringToFront();
-    await write(medium, 5);
-    await write(phrase, 6);
-    assert.equal((await alerts()).length, 3);
-    await write(high, 7);
-    assert.equal((await alerts()).length, 4);
-    await dash.bringToFront();
-    await dash.uncheck("#nudges");
-    await until(async () => !(await read()).nudges);
+    assert.equal(await dash.locator("canvas[data-logo]").count(), 3);
     await dash.click("#stopAll");
     await nav("history");
     await dash.locator("#mixLegend .bg-Medium").waitFor();
-    assert.match(await dash.textContent("#mixLegend"), /Medium .*\(3\)/);
+    assert.match(await dash.textContent("#mixLegend"), /Medium .*\(1\)/);
     dash.once("dialog", dlg => dlg.accept());
     await dash.click("#clear");
     await count(0);
-    assert.equal((await read()).lastNudgeBand, null);
-    const policy = await worker.evaluate(() => {
-      const now = Date.now();
-      const can = (label, elapsed, opts = {}, site = "Private page") =>
-        reminderDue({ t: now, label, site }, { ...DEFAULTS, nudges:true,
-          lastNudge:now - elapsed, lastNudgeBand:"High", ...opts });
-      return [
-        can("Low", 900000), can("Medium", 599999), can("Medium", 600000),
-        can("High", 600000, {nudges:false}), can("High", 600000, {}, "Check-in"),
-        can("High", 5000, {lastNudgeBand:"Medium"}), can("High", 5000),
-      ];
-    });
-    assert.deepEqual(policy, [false, false, true, false, false, true, false]);
+    await until(async () => await badge() === "");
+    assert.equal(await worker.evaluate(() => chrome.action.getTitle({})), "Cadence");
     // Concurrent responses share one worker queue. Clear must win over prior saves.
     const batch = await dash.evaluate(async () => {
       const result = StressEngine.predict("A calm and peaceful afternoon with my friends", []);
@@ -296,7 +292,7 @@ async function run() {
     await dash.waitForURL("**/privacy.html");
     assert.match(await dash.textContent("h1"), /privacy policy/i);
     assert.deepEqual(errors,[]);
-    console.log("PASS — first run, check-ins, live popup, consent, sensitive fields, frames, privacy, reload, stop, history, responsive layout, alerts, cooldown, deletion, concurrent saves, retention and privacy policy");
+    console.log("PASS — first run, check-ins, live popup, consent, sensitive fields, frames, privacy, reload, stop, history, responsive layout, toolbar indicators, expiry, deletion, concurrent saves, retention and privacy policy");
   } finally {
     await ctx.close();
   }

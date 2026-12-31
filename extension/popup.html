@@ -8,7 +8,7 @@
 </head>
 <body>
 <header class="row">
-  <span class="brand"><img src="icons/icon48.png" alt="">Cadence</span>
+  <span class="brand"><img id="idleLogo" src="icons/icon48.png" alt=""><canvas id="activeLogo" width="64" height="64" aria-hidden="true" hidden></canvas>Cadence</span>
   <button class="ghost" id="settings" aria-label="Settings" title="Settings" data-icon="sliders-horizontal"></button>
 </header>
 <main>
@@ -22,7 +22,7 @@
   </section>
 
   <details class="panel" id="latest" hidden>
-    <summary><span class="inline" data-icon="activity">Latest reading</span><span id="when"></span></summary>
+    <summary><span class="inline" data-icon="activity">Reading details</span><span id="when"></span></summary>
     <div class="row"><span>Vocabulary</span><b id="text"></b></div>
     <div class="row"><span>Rhythm study</span><b id="typing"></b></div>
     <p class="small">Only vocabulary counts toward new scores.</p>

@@ -40,22 +40,22 @@ function resetResult() {
   $("text").removeAttribute("data-tone");
   $("requirements").classList.remove("error");
   const words = StressEngine.wordCount(journal.value);
-  const ready = words >= STRESS_MODEL.minWords;
+  const ready = !!StressEngine.readingText(journal.value);
   $("words").textContent = plural(words, "word");
   $("keys").textContent = plural(events.length, "keystroke");
   $("progress").max = STRESS_MODEL.minWords;
-  $("progress").value = words;
+  $("progress").value = ready ? STRESS_MODEL.minWords : words;
   $("progressText").textContent = ready ? "Ready to analyze"
-    : !words ? "Write at least 8 English words" : plural(STRESS_MODEL.minWords - words, "more word") + " needed";
+    : !words ? "Describe a feeling or write 8 words" : "Describe a feeling or add " + plural(STRESS_MODEL.minWords - words, "word");
   showRhythm();
   meter(null, ready ? "Ready to analyze" : "Waiting for input");
 }
 
 function analyze() {
   const words = StressEngine.wordCount(journal.value);
-  if (words < STRESS_MODEL.minWords) {
+  if (!StressEngine.readingText(journal.value)) {
     $("requirements").classList.add("error");
-    $("feedback").textContent = "Write at least 8 English words. A full sentence gives the model more context.";
+    $("feedback").textContent = "Describe a feeling like “I feel calm” or write at least 8 English words.";
     journal.focus();
     return;
   }
@@ -128,46 +128,13 @@ $("save").onclick = async () => {
 $("help").onclick = $("how").onclick = () => $("about").showModal();
 
 async function settings() {
-  const { saveSites, nudges, highOnly, repeatMinutes } = await chrome.storage.local.get({
-    saveSites: false, nudges: false, highOnly: false, repeatMinutes: 10,
-  });
-  $("threshold").value = highOnly ? "high" : "both";
-  $("repeatMinutes").value = String(repeatMinutes);
-  $("testReminder").disabled = !nudges;
-  $("repeatHint").textContent = highOnly
-    ? "Only High readings can trigger reminders."
-    : "A High reading can follow a Medium reminder immediately.";
+  const { saveSites } = await chrome.storage.local.get({ saveSites: false });
   $("saveSites").checked = saveSites;
-  $("nudges").checked = nudges;
-  const count = Object.keys(await chrome.storage.session.get(null)).length;
+  const count = Object.keys(await chrome.storage.session.get(null)).filter(key => key !== "preview").length;
   $("activeCount").textContent = count ? "Analyzing " + plural(count, "page") : "No pages are being analyzed.";
   $("stopAll").disabled = !count;
 }
 $("saveSites").onchange = e => chrome.storage.local.set({ saveSites: e.target.checked });
-$("threshold").onchange = e => chrome.storage.local.set({ highOnly: e.target.value === "high" });
-$("repeatMinutes").onchange = e => chrome.storage.local.set({ repeatMinutes: Number(e.target.value) });
-$("nudges").onchange = async e => {
-  const requested = e.target.checked;
-  $("nudges").disabled = true;
-  try {
-    const enabled = requested && await chrome.permissions.request({ permissions: ["notifications"] });
-    await chrome.storage.local.set({ nudges: enabled });
-    $("alertStatus").textContent = requested && !enabled ? "Chrome blocked notifications. Reminders are off." : "";
-  } catch {
-    $("alertStatus").textContent = "Could not change reminder settings. Check Chrome permissions.";
-  } finally {
-    $("nudges").disabled = false;
-    await settings();
-  }
-};
-$("testReminder").onclick = async () => {
-  try {
-    await command("testReminder");
-    $("alertStatus").textContent = "Test sent to Chrome. If it does not appear, check system notifications for Chrome.";
-  } catch {
-    $("alertStatus").textContent = "Test failed. Check Chrome notification permissions.";
-  }
-};
 $("stopAll").onclick = () => command("stopAll");
 $("delete").onclick = () => $("clear").click();
 chrome.storage.onChanged.addListener(() => { if (!$("settings").hidden) settings(); });

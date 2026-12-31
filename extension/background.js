@@ -3,11 +3,7 @@
 importScripts("recent.js");
 
 const DAY = 86400000;
-const DEFAULTS = {
-  history: [], lastResult: null, saveSites: false, nudges: false,
-  lastNudge: 0, lastNudgeBand: null, highOnly: false, repeatMinutes: 10,
-};
-const BADGES = { Low: ["LOW", "#207868"], Medium: ["MED", "#99600B"], High: ["HIGH", "#B7495C"] };
+const DEFAULTS = { history: [], lastResult: null, saveSites: false };
 const LEVELS = ["Low", "Medium", "High"];
 const local = chrome.storage.local;
 const session = chrome.storage.session;
@@ -22,11 +18,9 @@ function enqueue(fn) {
 }
 
 chrome.runtime.onInstalled.addListener(({ reason }) => enqueue(async () => {
-  // Automatic collection and default-on nudges from 2.x do not carry over.
-  await local.remove(["enabled", "pausedSites"]);
-  if (!(await chrome.permissions.contains({ permissions: ["notifications"] }))) {
-    await local.set({ nudges: false });
-  }
+  // Retire preferences from earlier versions while preserving saved readings.
+  await local.remove(["enabled", "pausedSites", "nudges", "lastNudge", "lastNudgeBand",
+    "highOnly", "repeatMinutes"]);
   await refresh();
   if (reason === "install") await chrome.tabs.create({ url: "dashboard.html" });
 }));
@@ -34,15 +28,12 @@ chrome.runtime.onStartup.addListener(() => enqueue(refresh));
 chrome.alarms.onAlarm.addListener(({ name }) => {
   if (name === "refresh-level") enqueue(refresh);
 });
-chrome.permissions.onRemoved.addListener(({ permissions }) => {
-  if (permissions?.includes("notifications")) enqueue(() => local.set({ nudges: false }));
-});
-chrome.tabs.onRemoved.addListener(id => enqueue(() => session.remove(String(id))));
+chrome.tabs.onRemoved.addListener(id => enqueue(() => forget(id)));
 // Also drop a grant on reload if the old document was discarded without pagehide.
 chrome.tabs.onUpdated.addListener((id, change) => {
   if (change.status === "loading") enqueue(async () => {
     const doc = (await session.get(String(id)))[id];
-    if (doc && !await sendToPage(id, doc, "status").catch(() => false)) await session.remove(String(id));
+    if (doc && !await sendToPage(id, doc, "status").catch(() => false)) await forget(id);
   });
 });
 
@@ -58,17 +49,55 @@ async function refresh() {
   if (history.length !== s.history.length || lastResult !== s.lastResult) {
     await local.set({ history, lastResult });
   }
-  if (s.lastNudge && s.lastNudge <= now - 30 * DAY) {
-    await local.remove(["lastNudge", "lastNudgeBand"]);
-  }
-  const level = StressRecent.smooth(history, now);
-  const [text, color] = level ? BADGES[level.label] : [""];
-  if (color) await chrome.action.setBadgeBackgroundColor({ color });
-  await chrome.action.setBadgeText({ text });
-  // Retention must also work when no new estimates arrive.
-  const expiry = StressRecent.nextExpiry(history, now) ?? (history[0]?.t + 30 * DAY);
-  if (expiry) await chrome.alarms.create("refresh-level", { when: expiry + 1000 });
+  const level = StressRecent.latest(history, now);
+  const { preview } = await session.get("preview");
+  const live = preview && StressRecent.latest([preview], now);
+  if (preview && !live) await session.remove("preview");
+  await render(live || level, !!live);
+  // Wake for whichever expires first, including when no new typing arrives.
+  const expiry = Math.min(history.length ? history[0].t + 30 * DAY : Infinity,
+    (live || level) ? (live || level).t + StressRecent.WINDOW_MS : Infinity);
+  if (Number.isFinite(expiry)) await chrome.alarms.create("refresh-level", { when: expiry + 1000 });
   else await chrome.alarms.clear("refresh-level");
+}
+
+async function render(level, live = false) {
+  const title = level ? `Cadence · ${level.label} signal · ${level.score}/100` : "Cadence";
+  const icon = level
+    ? { imageData: Object.fromEntries([16, 20, 24, 32, 40, 48].map(size =>
+      [size, StressRecent.icon(level.label, size)])) }
+    : { path: chrome.runtime.getManifest().action.default_icon };
+  if (level) await chrome.action.setBadgeBackgroundColor({ color: level.color });
+  await Promise.all([
+    chrome.action.setIcon(icon),
+    chrome.action.setBadgeText({ text: level?.text || "" }),
+    chrome.action.setTitle({ title: live ? title + " · Live preview" : title }),
+  ]);
+}
+
+// Keep rapid updates out of local history. Only the authorized document that
+// produced a preview may cancel it. A completed reading supersedes it.
+async function preview(documentId, part) {
+  const { probs } = modelPart(part);
+  const entry = { documentId, t: Date.now(), probs };
+  await session.set({ preview: entry });
+  await render(StressRecent.latest([entry]), true);
+  await chrome.alarms.create("refresh-level", { when: entry.t + StressRecent.WINDOW_MS + 1000 });
+}
+
+async function discard(documentId) {
+  if (documentId && (await session.get("preview")).preview?.documentId === documentId) {
+    await session.remove("preview");
+    await refresh();
+  }
+}
+
+async function forget(id) {
+  const key = String(id);
+  const doc = (await session.get(key))[key];
+  await session.remove(key);
+  await discard(doc);
+  return doc;
 }
 
 // Whitelist the numeric model outputs. Never persist a message or DOM data.
@@ -90,50 +119,18 @@ async function save(result, host) {
   const t = Date.now();
   const site = !host ? "Check-in" : s.saveSites ? host : "Private page";
   // Short bursts scored at chance on held-out people. Keep rhythm separate.
-  const entry = { t, site, label: StressRecent.describe(textModel.probs), probs: textModel.probs, version: "3.2" };
+  const entry = { t, site, label: StressRecent.describe(textModel.probs), probs: textModel.probs, version: "3.4" };
   const history = prune([...s.history, entry], t);
   await local.set({ history, lastResult: { ...entry, typingModel, textModel } });
-  // Alerts describe the new page reading. The badge is a rolling average.
-  if (host) await remind(entry, s);
+  await session.remove("preview");
   await refresh();
-}
-
-function reminderDue(entry, s) {
-  if (!s.nudges || entry.label === "Low" || entry.site === "Check-in") return false;
-  if (s.highOnly && entry.label !== "High") return false;
-  if (entry.label === "High" && s.lastNudgeBand === "Medium") return true;
-  const minutes = [1, 5, 10, 30].includes(s.repeatMinutes) ? s.repeatMinutes : DEFAULTS.repeatMinutes;
-  return !s.lastNudge || entry.t - s.lastNudge >= minutes * 60000;
-}
-
-function showNotification(id, title, message) {
-  return chrome.notifications.create(id, {
-    type: "basic", iconUrl: "icons/icon128.png", title, message,
-  });
-}
-
-async function remind(entry, s) {
-  if (!reminderDue(entry, s)) return;
-  try {
-    await showNotification("cadence-break", entry.label + " signal in your latest writing",
-      entry.label === "High" ? "Would you like to take a short break?"
-        : "Your score is in the middle range. Take a moment to check in with yourself.");
-    await local.set({ lastNudge: entry.t, lastNudgeBand: entry.label });
-  } catch {
-    // A temporary delivery error should neither disable reminders nor start a cooldown.
-    if (!await chrome.permissions.contains({ permissions: ["notifications"] })) {
-      await local.set({ nudges: false });
-    }
-  }
 }
 
 const sendToPage = (id, documentId, type, origin) =>
   chrome.tabs.sendMessage(id, { type, origin }, { documentId });
 
 async function stop(id) {
-  const key = String(id);
-  const doc = (await session.get(key))[key];
-  await session.remove(key);
+  const doc = await forget(id);
   if (doc) await sendToPage(id, doc, "stop").catch(() => {});
 }
 
@@ -158,22 +155,21 @@ async function route(msg, sender) {
       }
       case "stop": return stop(msg.tabId);
       case "stopAll": {
-        const ids = Object.keys(await session.get(null));
+        const ids = Object.keys(await session.get(null)).filter(key => key !== "preview");
         return Promise.all(ids.map(key => stop(Number(key))));
       }
       case "checkin": return save(msg.result, null);
-      case "testReminder":
-        if (!(await local.get({ nudges: false })).nudges) throw Error("Notifications disabled");
-        return showNotification("cadence-test", "Cadence test reminder",
-          "This is a preview. No estimate was recorded.");
       case "clear":
-        await local.set({ history: [], lastResult: null, lastNudge: 0, lastNudgeBand: null });
+        await session.remove("preview");
+        await local.set({ history: [], lastResult: null });
         return refresh();
     }
   }
   if (sender.frameId !== 0 || !sender.documentId ||
       (await session.get(String(id)))[id] !== sender.documentId) return;
-  if (msg.type === "end") return session.remove(String(id));
+  if (msg.type === "end") return forget(id);
+  if (msg.type === "preview") return preview(sender.documentId, msg.text);
+  if (msg.type === "discard") return discard(sender.documentId);
   if (msg.type === "estimate") return save(msg.result, new URL(sender.url).hostname);
 }
 

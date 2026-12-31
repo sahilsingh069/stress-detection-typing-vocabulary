@@ -314,6 +314,49 @@
 
   const MODIFIERS = new Set(["shift", "control", "alt", "altgraph", "meta", "capslock", "fn"]);
 
+  // Keep the trained model and its benchmark inputs independent from the UI.
+  // Only recognize short statements with an explicit state. For example,
+  // "I am very" alone scores High in the model despite being incomplete.
+  const modifiers = /^(?:(?:now|still|feeling|getting|so|very|really|much|a bit|a lot|quite|super|completely|extremely|more|less|not|no longer) )+/i;
+  const distress = /^(?:panicking|panicked|panicky|stre+s+ed|anxious|nervous|worried|overwhelmed|sad|angry|scared|tense|upset|afraid|frustrated|exhausted|tired)\b/i;
+  const ease = /^(?:calm(?:er)?|coo+l+|chill|relaxed|relieved|happy|happier|peaceful|fine|better|good|great|ok(?:ay)?|safe|excited|doing (?:well|good)|at ease|stress[- ]free)\b/i;
+
+  function describesState(phrase) {
+    const core = phrase.replace(modifiers, "");
+    return distress.test(core) || ease.test(core);
+  }
+
+  function readingText(input) {
+    const text = input.trim().replace(/\s+/g, " ");
+    // Prefer a new, explicit self-description when the writer changes
+    // direction. Do not cut at generic words such as "but" on their own.
+    const starts = [...text.matchAll(/\bi(?:['’]?m| am| feel) /gi)];
+    const last = starts.at(-1);
+    const afterNow = text.split(/\b(?:but |and )?now /i);
+    let current = null;
+    if (afterNow.length > 1 && describesState(afterNow.at(-1))) {
+      current = "I'm " + afterNow.at(-1);
+    } else if (last && describesState(text.slice(last.index + last[0].length)) &&
+        (!last.index || starts.length > 1 ||
+          /(?:[.!?,;]|\b(?:but|now|today|actually|however|finally)) *$/i.test(text.slice(0, last.index)))) {
+      current = text.slice(last.index);
+    } else if (/^(?:feeling |not |no longer )| now[.!?]*$/i.test(text) && describesState(text)) {
+      current = "I'm " + text;
+    }
+    if (!current) return wordCount(text) >= M.minWords ? text : null;
+
+    // Normalize the current statement before inference. Scores and bands
+    // still come from the model. Leave other evidence in the statement.
+    let phrase = current.replace(/\bstre+s+ed\b/gi, "stressed").replace(/\bcoo+l+\b/gi, "cool")
+      .replace(/\b(?:not|no longer) (?:stressed|panicking|anxious|worried|tense)(?: any ?more)?\b/gi, "relaxed")
+      .replace(/\bstress[- ]free\b/gi, "relaxed");
+    if (wordCount(phrase) < M.minWords) {
+      const subject = /\b(?:not|no longer)\b/i.test(phrase) ? "I am " : "I'm ";
+      phrase = phrase.replace(/^i(?:['’]?m| am| feel) /i, subject);
+    }
+    return phrase;
+  }
+
   function predict(text, events) {
     // SWELL-KW logs a capital as one key, a browser as Shift plus the letter.
     const presses = (events || []).filter((e) => e.ev === "down" && !MODIFIERS.has(String(e.key).toLowerCase()));
@@ -321,8 +364,8 @@
       ? result(typingProbs(presses.map((e) => e.t), presses.map((e) => String(e.key).toLowerCase() === "backspace")), "swell", false)
       : null;
     if (typing) typing.unclear = typing.confidence < M.unclearBelow;
-    const words = wordCount(text || "");
-    const textEst = words >= M.minWords ? result(textProbs(text), "dreaddit", false) : null;
+    const reading = readingText(text || "");
+    const textEst = reading ? result(textProbs(reading), "dreaddit", false) : null;
     let fused = null;
     if (typing && textEst) {
       const w = M.typingWeight;
@@ -339,5 +382,5 @@
     return splitWords(text).filter(token => /[a-z]/i.test(token)).length;
   }
 
-  globalThis.StressEngine = { wordCount, predict, vader, linguistic, textProbs, typingProbs, burstFeatures };
+  globalThis.StressEngine = { wordCount, readingText, predict, vader, linguistic, textProbs, typingProbs, burstFeatures };
 })();

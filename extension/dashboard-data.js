@@ -7,7 +7,7 @@
 const LEVELS_DESC = ["High", "Medium", "Low"];
 const MIN_RELIABLE = 3;      // fewer estimates than this: drawn faded, never called out
 const MIN_DIFF = 10;         // score points; smaller differences are not called out
-const ROLLING = 5;           // matches the toolbar badge, which averages the last 5
+const ROLLING = 5;           // rolling average for the history chart only
 const MAX_SITES = 8;
 
 const DAY_MS = 24 * 60 * 60 * 1000;

@@ -17,6 +17,10 @@ async function command(type, args = {}) {
   if (!response?.ok) throw Error("Command failed");
 }
 
+function drawLogo(canvas, label) {
+  canvas.getContext("2d").putImageData(StressRecent.icon(label, canvas.width), 0, 0);
+}
+
 function signalLabel(part) {
   return part ? part.unclear ? "Unclear" : part.label : "—";
 }
@@ -47,3 +51,4 @@ function meter(estimate, placeholder) {
   pointer.setAttribute("transform", "rotate(" + ((score || 0) * 1.8 - 90) + " 130 130)");
 }
 decorate();
+document.querySelectorAll("canvas[data-logo]").forEach(canvas => drawLogo(canvas, canvas.dataset.logo));

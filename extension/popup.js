@@ -26,16 +26,21 @@ function weeklyActivity(history) {
 
 async function load() {
   const { history, lastResult } = await chrome.storage.local.get({ history: [], lastResult: null });
-  const recent = StressRecent.smooth(history);
-  $("window").textContent = recent ? "Last 10 minutes" : "Private check-in";
+  const { preview } = await chrome.storage.session.get("preview");
+  const live = preview && StressRecent.latest([preview]);
+  const recent = live || StressRecent.latest(history);
+  $("idleLogo").hidden = !!recent;
+  $("activeLogo").hidden = !recent;
+  if (recent) drawLogo($("activeLogo"), recent.label);
+  $("window").textContent = live ? "Live preview" : recent ? "Latest reading" : "Private check-in";
   $("level").textContent = recent ? recent.label + " signal" : "Take a moment";
   $("details").hidden = !recent;
   if (recent) {
-    $("score").textContent = StressRecent.score(recent.probs) + " / 100";
-    $("method").textContent = recent.n + (recent.n === 1 ? " reading" : " readings");
+    $("score").textContent = recent.score + " / 100";
+    $("method").textContent = !live && history.at(-1).site === "Check-in" ? "Check-in" : "Website";
   }
-  $("latest").hidden = !recent || !lastResult;
-  if (recent && lastResult) {
+  $("latest").hidden = !!live || !recent || !lastResult;
+  if (!live && recent && lastResult) {
     const minutes = Math.floor((Date.now() - lastResult.t) / 60000);
     $("when").textContent = minutes ? minutes + " min ago" : "Just now";
     $("text").textContent = lastResult.textModel ? StressRecent.describe(lastResult.textModel.probs) : "No text";
@@ -47,7 +52,7 @@ async function load() {
 function describe(active, saveSites) {
   $("active").checked = active;
   $("message").textContent = active
-    ? "Active until reload. Type at least 15 keys and 8 English words, then pause for 1 second."
+    ? "Active until reload. Try “I feel calm” or type 8 English words. The logo updates as you type."
     : "Uses new words and key timing until reload. Saves estimates" +
       (saveSites ? " and the site name" : " without the site name") + " locally. Avoid sensitive pages.";
 }
@@ -83,7 +88,7 @@ async function init() {
 for (const page of ["checkin","history","settings"]) {
   $(page).onclick = () => chrome.tabs.create({ url: "dashboard.html#" + (page === "history" ? "week" : page) });
 }
-chrome.storage.onChanged.addListener((_,area) => { if (area === "local") load(); });
+chrome.storage.onChanged.addListener((changes, area) => { if (area === "local" || changes.preview) load(); });
 init();
 load();
 setInterval(load, 10000);

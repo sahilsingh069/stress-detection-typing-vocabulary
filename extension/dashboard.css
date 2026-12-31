@@ -218,12 +218,9 @@ dialog p{margin:14px 0}
 .bands [data-band="High"]{--tone:var(--high)}
 .bands .selected{background:color-mix(in srgb,var(--tone) 13%,transparent);color:var(--ink)}
 .bands b{font-weight:560}
-#reminders>label{border:0;padding:0;font-weight:650;font-size:19px;letter-spacing:-.035em}
-#reminders .icon{color:var(--score);width:21px;height:21px}
-.alert-options{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.alert-options label{font-size:14px;font-weight:550;display:grid;gap:6px}
-.alert-options select{padding:10px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;cursor:pointer}
-#alertStatus:empty{display:none}
-#alertStatus{color:var(--accent);font-size:14px}
-@media(max-width:540px){.alert-options{grid-template-columns:1fr}}
+.icon-key{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.icon-key>div{display:flex;align-items:center;justify-content:center;gap:12px;background:var(--page);border-radius:14px;padding:16px 0;font-weight:650}
+.icon-key canvas{width:36px;height:36px}
+.icon-key small{font-weight:450}
+@media(max-width:560px){.icon-key>div{flex-direction:column;gap:5px;text-align:center;font-size:13px}.icon-key{gap:5px}}
 @media(min-width:761px) and (max-width:1000px){.bands span{flex-direction:column;gap:1px}.bands span:before{display:none}}

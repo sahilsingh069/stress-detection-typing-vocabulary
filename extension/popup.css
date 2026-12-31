@@ -1,7 +1,7 @@
 body{width:392px;padding:0 18px;background:var(--page)}
 header{height:64px}
 .brand{font-size:21px;gap:9px}
-.brand img{width:30px}
+.brand img,.brand canvas{width:30px;height:30px}
 #settings{color:var(--ink-soft);padding:8px;border-radius:50%}
 #settings .icon{width:20px;height:20px}
 main{display:grid;gap:12px}

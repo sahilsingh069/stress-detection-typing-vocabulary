@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Cadence – Typing Stress Estimator",
   "short_name": "Cadence",
-  "version": "3.2.0",
+  "version": "3.4.0",
   "description": "Explore stress signals in English writing and typing rhythm. Run private check-ins or enable a page, with local history.",
   "permissions": [
     "storage",
@@ -29,9 +29,6 @@
     "128": "icons/icon128.png"
   },
   "minimum_chrome_version": "116",
-  "optional_permissions": [
-    "notifications"
-  ],
   "incognito": "not_allowed",
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'"
