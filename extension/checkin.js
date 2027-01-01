@@ -33,6 +33,7 @@ function showRhythm() {
 
 function resetResult() {
   prediction = null;
+  $("quickRating").hidden = true;
   $("save").hidden = true;
   $("comparison").hidden = true;
   $("feedback").textContent = "";
@@ -46,7 +47,7 @@ function resetResult() {
   $("progress").max = STRESS_MODEL.minWords;
   $("progress").value = ready ? STRESS_MODEL.minWords : words;
   $("progressText").textContent = ready ? "Ready to analyze"
-    : !words ? "Describe a feeling or write 8 words" : "Describe a feeling or add " + plural(STRESS_MODEL.minWords - words, "word");
+    : words >= STRESS_MODEL.minWords ? "Describe your own current feeling" : !words ? "Describe a feeling or write 8 words" : "Describe a feeling or add " + plural(STRESS_MODEL.minWords - words, "word");
   showRhythm();
   meter(null, ready ? "Ready to analyze" : "Waiting for input");
 }
@@ -55,7 +56,7 @@ function analyze() {
   const words = StressEngine.wordCount(journal.value);
   if (!StressEngine.readingText(journal.value)) {
     $("requirements").classList.add("error");
-    $("feedback").textContent = "Describe a feeling like “I feel calm” or write at least 8 English words.";
+    $("feedback").textContent = words >= 8 ? StressRecent.reasons.uncertain : "Try “I feel calm”, “मैं ठीक हूँ” or 8 English words about yourself.";
     journal.focus();
     return;
   }
@@ -78,9 +79,7 @@ function analyze() {
   }
   $("save").hidden = sample;
   $("feedback").textContent = sample ? "Example only. This reading stays out of history."
-    : label === "Medium" ? "This is a close call. More context may change the score."
-    : words < 20 ? "Short entry. A few more sentences can give the model useful context."
-    : "Based on your words. Typing rhythm is shown separately.";
+    : StressRecent.reasons[result.reason] + (label === "Medium" ? " The estimate is uncertain." : words < 20 ? " Short entries are less reliable." : "");
 }
 
 journal.addEventListener("keydown", e => {
@@ -117,10 +116,13 @@ $("save").onclick = async () => {
   const result = prediction;
   $("save").disabled = true;
   try {
-    await command("checkin", { result });
+    const savedAt = await command("checkin", { result });
     if (prediction !== result) return;
     $("save").hidden = true;
-    $("feedback").textContent = "Estimate saved to history. Your writing was left out.";
+    $("feedback").textContent = "Saved without your writing. How did you feel?";
+    $("quickRating").dataset.time = savedAt;
+    $("quickRating").hidden = false;
+    ratingButtons($("quickRating"), { t: savedAt });
   } catch {
     $("feedback").textContent = "Save failed. Please try again.";
   } finally { $("save").disabled = false; }
@@ -128,16 +130,34 @@ $("save").onclick = async () => {
 $("help").onclick = $("how").onclick = () => $("about").showModal();
 
 async function settings() {
-  const { saveSites } = await chrome.storage.local.get({ saveSites: false });
+  const { saveSites, personalize, savePages } = await chrome.storage.local.get({ saveSites: false, personalize: false, savePages: true });
+  $("personalize").checked = personalize;
+  $("savePages").checked = savePages;
+  $("saveSites").disabled = !savePages;
   $("saveSites").checked = saveSites;
-  const count = Object.keys(await chrome.storage.session.get(null)).filter(key => key !== "preview").length;
+  const count = Object.keys(await chrome.storage.session.get(null)).length;
   $("activeCount").textContent = count ? "Analyzing " + plural(count, "page") : "No pages are being analyzed.";
   $("stopAll").disabled = !count;
 }
+$("personalize").onchange = async e => {
+  if (e.target.checked) return chrome.storage.local.set({ personalize: true });
+  if (!confirm("Erase all saved typing summaries and turn off your baseline?")) return settings();
+  await command("resetRhythm");
+};
+$("savePages").onchange = e => chrome.storage.local.set({ savePages: e.target.checked });
 $("saveSites").onchange = e => chrome.storage.local.set({ saveSites: e.target.checked });
 $("stopAll").onclick = () => command("stopAll");
 $("delete").onclick = () => $("clear").click();
-chrome.storage.onChanged.addListener(() => { if (!$("settings").hidden) settings(); });
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (!$("settings").hidden) settings();
+  if (area !== "local" || !changes.history || $("quickRating").hidden) return;
+  const entry = changes.history.newValue.find(h => h.t === Number($("quickRating").dataset.time));
+  if (entry) ratingButtons($("quickRating"), entry);
+  else {
+    $("quickRating").hidden = true;
+    $("feedback").textContent = "This reading is no longer saved.";
+  }
+});
 
 function routePage() {
   hideTip();

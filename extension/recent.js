@@ -49,5 +49,25 @@
     return { label, score: score(entry.probs), t: entry.t, ...styles[label] };
   }
 
-  globalThis.StressRecent = { WINDOW_MS, latest, icon, score, describe, band };
+  const reasons = {
+    direct: "The model used a direct description of how you feel.",
+    current: "The latest description of your feelings took priority over earlier wording.",
+    negation: "A negated stress phrase was interpreted as relief.",
+    recovery: "The wording suggests a return to calm.",
+    translated: "A supported Hindi or Hinglish phrase was matched to an English example.",
+    general: "The model used vocabulary, word fragments and sentiment across the passage.",
+    uncertain: "More context is needed. Try describing how you feel right now.",
+  };
+
+  function baseline(history, before = Infinity) {
+    const rows = history.filter(h => h.t < before && h.rhythm).slice(-30);
+    const median = key => {
+      const a = rows.map(h => h.rhythm[key]).sort((a,b) => a-b);
+      return Math.round((a[Math.floor((a.length-1)/2)] + a[Math.floor(a.length/2)])/2);
+    };
+    return rows.length < 5 ? { n: rows.length } :
+      { n: rows.length, gap: median("gap"), corrections: median("corrections") };
+  }
+
+  globalThis.StressRecent = { reasons, baseline, WINDOW_MS, latest, icon, score, describe, band };
 })();

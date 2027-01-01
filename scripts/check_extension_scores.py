@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import pandas as pd
+from sklearn.metrics import f1_score
 import config
 
 RUN = """
@@ -33,8 +34,14 @@ def main():
     for name, column in zip(("Base model", "Extension"), zip(*scores, strict=True), strict=True):
         pairs = [(score, y) for score, y in zip(column, test.label, strict=True) if score is not None]
         correct = sum((score >= .5) == y for score, y in pairs)
+        truth = [y for _, y in pairs]
+        pred = [score >= .5 for score, _ in pairs]
         print(f"{name} {correct}/{len(pairs)} correct ({correct/len(pairs):.2%}), "
-              f"{len(test)-len(pairs)} skipped")
+              f"macro F1 {f1_score(truth, pred, average='macro'):.4f}, "
+              f"{len(test)-len(pairs)} skipped, coverage {len(pairs)/len(test):.2%}")
+        for band, lo, hi in [("Low", 0, 40), ("Medium", 41, 60), ("High", 61, 100)]:
+            labels = [y for score, y in pairs if lo <= int(score*100 + .5) <= hi]
+            print(band, len(labels), "labeled stressed", sum(labels))
 
 
 if __name__ == "__main__":

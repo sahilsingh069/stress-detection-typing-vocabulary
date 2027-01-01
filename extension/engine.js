@@ -314,48 +314,81 @@
 
   const MODIFIERS = new Set(["shift", "control", "alt", "altgraph", "meta", "capslock", "fn"]);
 
-  // Keep the trained model and its benchmark inputs independent from the UI.
-  // Only recognize short statements with an explicit state. For example,
-  // "I am very" alone scores High in the model despite being incomplete.
-  const modifiers = /^(?:(?:now|still|feeling|getting|so|very|really|much|a bit|a lot|quite|super|completely|extremely|more|less|not|no longer) )+/i;
+  // Select the part of the draft that describes the writer now. The model
+  // scores the selected English text. Ambiguous contexts can abstain.
+  const modifiers = /^(?:(?:now|still|feeling|doing|getting|so|very|really|much|a bit|slightly|a little|a lot|quite|super|completely|extremely|more|less|not|no longer) )+/i;
   const distress = /^(?:panicking|panicked|panicky|stre+s+ed|anxious|nervous|worried|overwhelmed|sad|angry|scared|tense|upset|afraid|frustrated|exhausted|tired)\b/i;
-  const ease = /^(?:calm(?:er)?|coo+l+|chill|relaxed|relieved|happy|happier|peaceful|fine|better|good|great|ok(?:ay)?|safe|excited|doing (?:well|good)|at ease|stress[- ]free)\b/i;
+  const ease = /^(?:calm(?:er)?|coo+l+|chill|relaxed|relieved|happy|happier|peaceful|fine|better|good|great|ok(?:ay)?|safe|excited|well|at ease|stress[- ]free)\b/i;
+  const subject = /^(?:i(?:['’]?m| am| feel)|i have been feeling) /i;
+  const other = /\b(?:my (?:friend|brother|sister|partner|colleague|mother|father|boss)|he|she|they) (?:feels?|is|are|was|were|seems?)\b/i;
+  const topic = /\bstress(?:ed)? (?:detection|classification|management|analysis|research|test(?:ing)?|model|prediction)\b|\b(?:report|paper|project|study|article|research|lecture|book) (?:about|on) (?:work )?stress\b/i;
 
-  function describesState(phrase) {
-    const core = phrase.replace(modifiers, "");
-    return distress.test(core) || ease.test(core);
+  // Limited bilingual phrase support. Never pass unrecognized Devanagari
+  // to an English classifier or treat individual translated words as scores.
+  function bilingual(t) {
+    const line = t.toLowerCase().replace(/[.!?।]+$/, "").trim();
+    if (/^(?:(?:ab|अब) )?(?:(?:main|mai|mein|mujhe|मैं|मुझे) )?(?:(?:ab|अब|bahut|बहुत|bohot|kaafi) )*(?:theek|thik|khush|shaant|shant|relaxed|ठीक|खुश|शांत|बेहतर) (?:hu|hun|hoon|हूँ|हूं)$/.test(line) ||
+        /^(?:ab |अब )?(?:mujhe |मुझे )?(?:ab |अब )?(?:stress|tension|तनाव|चिंता) (?:nahi|nhi|नहीं) (?:hai|है)$/.test(line))
+      return "I'm relaxed";
+    if (/^(?:ab |अब )?(?:mujhe|मुझे) (?:ab |अब )?(?:bahut |bohot |बहुत )?(?:stress|tension|ghabrahat|तनाव|चिंता|घबराहट) (?:hai|ho rahi hai|ho raha hai|है|हो रही है|हो रहा है)$/.test(line) ||
+        /^(?:main|mai|mein|मैं) (?:ab |अब )?(?:bahut |bohot |बहुत )?(?:pareshan|pareshaan|stressed|tension mein|tension me|परेशान|तनाव में) (?:hu|hun|hoon|हूँ|हूं)$/.test(line))
+      return "I'm stressed";
+    return null;
   }
 
-  function readingText(input) {
+  function context(input) {
     const text = input.trim().replace(/\s+/g, " ");
-    // Prefer a new, explicit self-description when the writer changes
-    // direction. Do not cut at generic words such as "but" on their own.
-    const starts = [...text.matchAll(/\bi(?:['’]?m| am| feel) /gi)];
-    const last = starts.at(-1);
-    const afterNow = text.split(/\b(?:but |and )?now /i);
-    let current = null;
-    if (afterNow.length > 1 && describesState(afterNow.at(-1))) {
-      current = "I'm " + afterNow.at(-1);
-    } else if (last && describesState(text.slice(last.index + last[0].length)) &&
-        (!last.index || starts.length > 1 ||
-          /(?:[.!?,;]|\b(?:but|now|today|actually|however|finally)) *$/i.test(text.slice(0, last.index)))) {
-      current = text.slice(last.index);
-    } else if (/^(?:feeling |not |no longer )| now[.!?]*$/i.test(text) && describesState(text)) {
-      current = "I'm " + text;
+    const translated = bilingual(text.split(/(?:[,।.!?]|\blekin\b|लेकिन)/i).filter(x => x.trim()).at(-1) || "");
+    if (translated) return { phrase: translated, reason: "translated" };
+    const words = wordCount(text);
+    const short = words < M.minWords;
+    const abstain = { phrase: null, reason: "uncertain" };
+    if (/[\u0900-\u097f]/.test(text) || /^(?:main|mai|mujhe|mera|meri|aaj|ab) /i.test(text)) return abstain;
+    // Long-form prose is the base model's training domain. Preserve it
+    // unless the writer ends with an explicit change of state.
+    if (words >= 30) {
+      const last = text.split(/\b(?:but now|however now|right now|now I) /i);
+      if (last.length > 1 && wordCount(last.at(-1)) < 15) {
+        const change = context("now " + last.at(-1));
+        if (change.phrase && change.reason !== "general") return change;
+      }
+      return { phrase: input, reason: "general" };
     }
-    if (!current) return wordCount(text) >= M.minWords ? text : null;
+    // Ignore quoted speech, including reported first-person expressions.
+    const plain = text.replace(/["“][^"”]*["”]|(?:^|\s)'[^']*'(?=\s|$)/g, " ").trim();
+    if (plain !== text && !/\bi(?: am| feel|['’]?m) /i.test(plain)) return abstain;
+    const clauses = plain.split(/(?:[.!?;,]+\s*|\b(?:but|however|now|actually|today|finally)\s+|\s+(?=i(?: am| feel|['’]?m) ))/i);
+    const parts = clauses.filter(part => part.trim());
+    for (const part of parts.reverse()) {
+      const clause = part.trim().replace(/\bstre+s+ed\b/gi, "stressed").replace(/\bcoo+l+\b/gi, "cool");
 
-    // Normalize the current statement before inference. Scores and bands
-    // still come from the model. Leave other evidence in the statement.
-    let phrase = current.replace(/\bstre+s+ed\b/gi, "stressed").replace(/\bcoo+l+\b/gi, "cool")
-      .replace(/\b(?:not|no longer) (?:stressed|panicking|anxious|worried|tense)(?: any ?more)?\b/gi, "relaxed")
-      .replace(/\bstress[- ]free\b/gi, "relaxed");
-    if (wordCount(phrase) < M.minWords) {
-      const subject = /\b(?:not|no longer)\b/i.test(phrase) ? "I am " : "I'm ";
-      phrase = phrase.replace(/^i(?:['’]?m| am| feel) /i, subject);
+      if (other.test(clause) || topic.test(clause)) return abstain;
+      if (/^(?:i (?:have|feel) )?no (?:more )?stress\b/i.test(clause) ||
+          /^(?:everything (?:is|feels) (?:fine|okay|good)|all good)\b/i.test(clause))
+        return { phrase: "I'm relaxed", reason: "recovery" };
+      const explicit = subject.test(clause);
+      const rest = clause.replace(subject, "");
+      if (!explicit && !/^(?:feeling |not |no longer )| now$/i.test(rest) && !/\b(?:but|now) /i.test(plain)) continue;
+      const core = rest.replace(modifiers, "");
+      if (!distress.test(core) && !ease.test(core)) continue;
+      const prefix = rest.slice(0, rest.length - core.length);
+      const negated = /\b(?:not|no longer)\b/i.test(prefix);
+      if (negated && distress.test(core)) {
+        if (/\b(?:but|and|or)\b.*\b(?:worried|panicking|anxious|stressed|overwhelmed)\b/i.test(core)) return abstain;
+        return { phrase: "I'm relaxed", reason: "negation" };
+      }
+      if (distress.test(core) && /\bless\b/i.test(prefix)) return abstain;
+      const present = rest.split(/\b(?:after (?:being|feeling|i was)|unlike yesterday|compared (?:to|with))\b/i)[0];
+      const phrase = (negated ? "I am " : "I'm ") + present
+        .replace(/\bstress[- ]free\b/gi, "relaxed").replace(/\b(?:a little|slightly|doing) /gi, "");
+      return { phrase, reason: parts.length > 1 ? "current" : "direct" };
     }
-    return phrase;
+    if (short || other.test(plain) || topic.test(plain) ||
+        /\bi (?:was|used to be) (?:stressed|worried|anxious)\b/i.test(plain)) return abstain;
+    return { phrase: plain, reason: "general" };
   }
+
+  function readingText(input) { return context(input).phrase; }
 
   function predict(text, events) {
     // SWELL-KW logs a capital as one key, a browser as Shift plus the letter.
@@ -364,7 +397,7 @@
       ? result(typingProbs(presses.map((e) => e.t), presses.map((e) => String(e.key).toLowerCase() === "backspace")), "swell", false)
       : null;
     if (typing) typing.unclear = typing.confidence < M.unclearBelow;
-    const reading = readingText(text || "");
+    const { phrase: reading, reason } = context(text || "");
     const textEst = reading ? result(textProbs(reading), "dreaddit", false) : null;
     let fused = null;
     if (typing && textEst) {
@@ -373,14 +406,19 @@
     } else if (typing || textEst) {
       fused = result((typing || textEst).probs, "single modality", false);
     }
-    return { typing, text: textEst, fused };
+    const gaps = presses.slice(1).map((p,i) => p.t - presses[i].t).filter(g => g > 0 && g < 2000);
+    const rhythm = typing && gaps.length >= 10 ? {
+      gap: Math.round(percentile(gaps, 50)),
+      corrections: Math.round(100 * presses.filter(p => p.key === "Backspace").length / presses.length),
+    } : null;
+    return { typing, text: textEst, fused, reason, rhythm };
   }
 
   // UI guard for a model trained on English. This is a minimum input
   // check, not language detection. Keep the trained functions unchanged.
   function wordCount(text) {
-    return splitWords(text).filter(token => /[a-z]/i.test(token)).length;
+    return splitWords(text).filter(token => /[a-z\u0900-\u097f]/i.test(token)).length;
   }
 
-  globalThis.StressEngine = { wordCount, readingText, predict, vader, linguistic, textProbs, typingProbs, burstFeatures };
+  globalThis.StressEngine = { wordCount, context, readingText, predict, vader, linguistic, textProbs, typingProbs, burstFeatures };
 })();

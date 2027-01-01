@@ -7,8 +7,7 @@ Train the models served by the demo web app (app/server.py).
 Model sources, in order of preference:
 
     typing  own collected sessions  ->  SWELL-KW bursts (25 people, conditions as
-            labels)  ->  Kaggle keystroke windows (2 people). Only own data is
-            validated for live input.
+            labels)  ->  Kaggle keystroke windows (2 people). This experiment does not validate live use.
     text    own chat answers (when there are enough)  ->  Dreaddit
     early   own collected sessions only (needs paired data)
 
@@ -102,7 +101,7 @@ def main(source: str = "auto", weight: float = 0.25) -> dict:
     meta["models"]["typing"] = {
         "source": tsrc, "n_train": int(n), "features": typing_cols,
         "classes": [str(c) for c in model.classes_],
-        "validated": tsrc == "own",
+        "validated": False,
     }
     print(f"typing model: {tsrc}, {n} samples")
 
@@ -117,14 +116,15 @@ def main(source: str = "auto", weight: float = 0.25) -> dict:
                                       config.PAIRED_EXCLUDED_TEXT_FEATURES)
         n = len(own_text)
     else:
-        dd = loaders.load_dreaddit()
+        from modeling.browser_text import official_split
+        dd = official_split(config.DREADDIT_TRAIN_PATH)
         xsrc, n = "dreaddit", len(dd)
         model, ling_cols = train_text(dd["text"], dd["stress_label"], [])
     joblib.dump(model, out / "text.joblib")
     meta["models"]["text"] = {
         "source": xsrc, "n_train": int(n), "linguistic_features": ling_cols,
         "classes": [str(c) for c in model.classes_],
-        "validated": xsrc in ("own", "dreaddit"),
+        "validated": False,
     }
     print(f"text model:   {xsrc}, {n} samples")
 
@@ -138,7 +138,7 @@ def main(source: str = "auto", weight: float = 0.25) -> dict:
             "source": esrc, "n_train": int(len(own_text)),
             "features": typing_cols, "linguistic_features": ling_cols,
             "classes": [str(c) for c in model.classes_],
-            "validated": esrc == "own",
+            "validated": False,
         }
         print(f"early fusion: {esrc}, {len(own_text)} samples")
     elif early_path.exists():

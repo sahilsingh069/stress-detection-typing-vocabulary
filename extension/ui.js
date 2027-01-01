@@ -15,6 +15,7 @@ function decorate() {
 async function command(type, args = {}) {
   const response = await chrome.runtime.sendMessage({ type, ...args });
   if (!response?.ok) throw Error("Command failed");
+  return response.value;
 }
 
 function drawLogo(canvas, label) {

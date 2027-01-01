@@ -224,3 +224,17 @@ dialog p{margin:14px 0}
 .icon-key small{font-weight:450}
 @media(max-width:560px){.icon-key>div{flex-direction:column;gap:5px;text-align:center;font-size:13px}.icon-key{gap:5px}}
 @media(min-width:761px) and (max-width:1000px){.bands span{flex-direction:column;gap:1px}.bands span:before{display:none}}
+#paceStats,.record,.ratings,.paceCard{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#paceStats:not(:empty),#pager,#agreement:not(:empty){margin-top:14px}
+.paceCard{background:var(--tint);border-radius:14px;padding:14px 18px;flex:1;min-width:200px}
+.paceCard strong{font-size:20px;letter-spacing:-.04em;margin-left:auto}
+.record{padding:16px 0;border-bottom:1px solid var(--line)}
+.recordCopy{flex:1;min-width:min(250px,100%);overflow-wrap:anywhere}
+.recordCopy b{font-size:16px}
+.ratings{gap:4px;border-radius:12px;padding:4px;background:var(--page)}
+.ratings button{font-size:13px;padding:6px 10px;border:0;background:transparent}
+.ratings button:hover{background:var(--tint)}
+.ratings button[aria-pressed=true]{background:var(--score);color:white}
+#quickRating{justify-content:center}
+@media(prefers-color-scheme:dark){.ratings button[aria-pressed=true]{background:#6554c4}.paceCard{background:#353048}.record .ghost{color:#ffaaba}}
+@media(max-width:480px){.record{gap:4px}.ratings button{padding:6px 7px}.record .ghost{margin-left:auto}.recordCopy{flex-basis:100%;margin-bottom:8px}#log .row{flex-wrap:wrap}}

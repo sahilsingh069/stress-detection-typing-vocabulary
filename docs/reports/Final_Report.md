@@ -1,3 +1,5 @@
+> **Release note for 3.5** · The original studies below document their historical protocols. The updated collector alternates condition order across sequential IDs and requests a rating for every answer. New paired stacking runs use nested participant folds. The typing search no longer pools key-pair references or median filling across people. Historical searches have not been rerun with these changes.
+
 # Stress Level Detection Using User Typing Behaviour and Text Vocabulary
 
 **Major Project Report**
@@ -284,30 +286,9 @@ unlike on Dreaddit, plausibly because participants wrote about assigned topics
 rather than about themselves.
 
 ### 7.5 Demonstration system and real-time feedback
-`python app/server.py` serves a local page: the user types, and the page
-shows the typing estimate, the text estimate, the fused estimate (and early
-fusion once paired data exists), each with class probabilities, a confidence,
-the training source of each model and whether it is validated, and the
-measured features. Nothing typed is stored.
+The local demo at `python app/server.py` uses the Chrome scoring code in the browser. The optional research comparison sends text and key events to the local Python server to calculate typing, text and fused estimates. Those experimental outputs may differ from Cadence.
 
-For feedback during normal work (synopsis Objective 4), a Chrome extension
-observes typing in text fields on any website, analyses each burst of typing
-(after a 2-second pause) inside the browser, and shows a smoothed
-LOW / MED / HIGH badge on the toolbar, with details in a popup and an
-optional break suggestion when stress stays high. It needs no server and makes no network
-requests, which an end-to-end browser test confirms. Password, email, card and
-one-time-code fields are never read, and only estimates — never text — are kept. A system-wide desktop
-logger was rejected on privacy grounds (Decision Log D20). A local dashboard shows
-the stored estimates over any period in the last 30 days: an average score, a timeline, a
-ranking of sites that filters the page, a weekday and time-of-day heatmap, and plain sentences
-about differences of at least 10 points on at least 3 estimates. Thin data is marked and never
-called out (Decision Log D22, D30). An estimate takes about 1.5 ms in the browser for a
-300-key burst, against a median of 22 ms on the earlier server, on our development laptop.
-
-The extension uses the interpretable text model (macro F1 0.761), because the transformers are
-too large to ship in it. Its text model is binary and text has 0.75 of the weight, so with both
-signals present a burst's label is always Low or High: Medium can appear only for typing alone
-(Section 7.14).
+Cadence 3.5 previews a writing signal on explicitly enabled Chrome pages. Its local text model uses context rules and displays Low (0–40), Medium (41–60) or High (61–100). Purple indicates insufficient or expired context. Each tab has a separate indicator. The dashboard offers optional ratings, a personal rhythm comparison, local trends, CSV export and deletion. The extension sends no desktop alerts. The [current benchmark](../chrome/BENCHMARK.md) reports 551 correct binary decisions on 713 scored Dreaddit excerpts with two abstentions. The separate Flask fusion experiment is optional.
 
 ### 7.6 Extended evaluation
 
@@ -575,7 +556,7 @@ than 25, with fewer options, so its typing scores differ from Section 7.12.
 
 ### 7.14 Live typing on short bursts
 
-The extension sees bursts of 15 to 400 keys, split at 2-second pauses, not whole blocks.
+The original typing experiment used bursts of 15 to 400 keys split at two-second pauses. Version 3.5 can preview text with fewer keys.
 `run_burst_model.py` trains on such bursts from SWELL-KW and tests on unseen people.
 
 | Task | Chance | Macro F1 per burst | Macro F1 per block |
@@ -583,9 +564,7 @@ The extension sees bursts of 15 to 400 keys, split at 2-second pauses, not whole
 | 3-class | 0.333 | 0.323 | 0.343 |
 | Neutral vs. time pressure | 0.500 | 0.509 | 0.546 |
 
-**A single burst carries no usable signal across people.** The extension therefore gives typing a
-weight of 0.25, labels a typing estimate below 0.5 confidence "Unclear", and leaves an unclear
-typing-only burst out of its history, badge and break suggestion. Text is what drives the reading.
+**Short bursts performed near chance.** Cadence 3.5 uses text for scoring. The [past-only baseline study](../chrome/BENCHMARK.md) also found no reliable gain from adding personal history. The dashboard compares rhythm separately.
 
 ## 8. Discussion
 

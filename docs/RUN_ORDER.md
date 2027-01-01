@@ -196,3 +196,12 @@ python app/server.py        # demo page; the extension needs no server
 # after collecting data into data/own/ (and/or adding data/swell_kw.csv):
 python run_final.py
 ```
+
+
+## Cadence 3.5 checks
+
+Use the [Chrome build instructions](../extension/README.md#build-and-verify-from-the-repository-root) for the packaged browser, collector and context tests. With the demo server running, use `NODE_PATH="$PWD/dist/qa/node_modules" node tests/demo_smoke.cjs`. The demo uses the same JavaScript as Chrome by default. The fusion comparison requires separately trained Python models.
+
+Run `python scripts/check_extension_scores.py` with local Dreaddit files and Node. Run `python run_personal_eval.py --source swell` for the reported paired comparison or `--source synthetic` to test the pipeline without datasets. The `own` option requires consented collector files. The aggregate metrics and per-class tables appear under `outputs/personal/<source>/`. Earlier search results predate the removal of shared typing statistics. The v3.5 stacking comparison uses inner participant folds and skips stacking if there are insufficient groups or classes.
+
+GitHub checks use synthetic data and browser fixtures. Run `python -m unittest discover -s tests` locally with research datasets and the NLTK lexicon to include model parity checks.

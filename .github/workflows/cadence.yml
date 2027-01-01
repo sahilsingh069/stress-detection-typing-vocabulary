@@ -1,0 +1,40 @@
+name: Cadence release checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_PATH: ${{ github.workspace }}/dist/qa/node_modules
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install test dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          npm install --prefix dist/qa playwright@1.66.1
+          node dist/qa/node_modules/playwright/cli.js install --with-deps chromium --no-shell
+      - name: Test pipelines without private data
+        run: |
+          python -m unittest tests.test_emosurv tests.test_evaluation tests.test_final_components tests.test_loaders_and_fusion tests.test_nested tests.test_personal tests.test_typing_features
+          python run_personal_eval.py --source synthetic
+      - name: Test the packaged Chrome extension, collector and demo
+        run: |
+          python scripts/package_extension.py
+          unzip -q dist/Cadence-*.zip -d dist/test-release
+          node tests/context.cjs
+          node tests/study_smoke.cjs
+          node tests/chrome_smoke.cjs dist/test-release
+          python app/server.py &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8765/ >/dev/null
+          node tests/demo_smoke.cjs

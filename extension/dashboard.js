@@ -337,7 +337,7 @@ function renderLegend(single, count) {
 
 function render() {
   $("delete").disabled = $("clear").disabled = !history.length;
-  if (!history.length) activeSite = null;
+  if (activeSite && !history.some(h => h.site === activeSite)) activeSite = null;
   if ($("history").hidden) return;
   hideTip();
   const { start, end } = period;
@@ -365,7 +365,13 @@ function render() {
   $("emptyMessage").textContent = activeSite
     ? `No estimates from ${activeSite} in this period.`
     : "Save a check-in or choose a different date range.";
-  if (!s.n) { hideTip(); return; }
+  if (!s.n) {
+    hideTip();
+    $("records").replaceChildren();
+    $("export").onclick = $("newer").onclick = $("older").onclick = null;
+    return;
+  }
+  journalView(entries);
 
   // overall
   $("score").textContent = toScore(s.avg);
@@ -495,3 +501,76 @@ addEventListener("resize", () => {
 });
 
 period = periodFor("today");
+
+function ratingButtons(parent, entry) {
+  parent.replaceChildren();
+  parent.classList.add("ratings");
+  for (const value of ["Low","Medium","High"]) {
+    const button = html("button", "", value, parent);
+    button.setAttribute("aria-pressed", entry.rating === value);
+    button.onclick = async () => {
+      const rating = value === entry.rating ? null : value;
+      try {
+        await command("rate", { t: entry.t, rating });
+        if (parent.id === "quickRating") {
+          ratingButtons(parent, { ...entry, rating });
+          $("feedback").textContent = rating ? "Private rating saved. Select it again to remove." : "Rating removed.";
+        }
+      } catch { parent.textContent = "Could not update this reading."; }
+    };
+  }
+}
+
+let offset = 0;
+function journalView(entries) {
+  const latest = entries.filter(h => h.rhythm).at(-1);
+  const usual = StressRecent.baseline(history, latest?.t);
+  $("paceStats").replaceChildren();
+  $("pace").textContent = !latest ? "Enable your personal baseline in Settings and type 15 or more keys per saved reading."
+    : usual.n < 5 ? "Learning your pace · " + (usual.n + 1) + " readings so far. Comparisons begin on the sixth."
+    : "Last timed reading in this view against " + usual.n + " earlier readings across your history. Rhythm does not change your score.";
+  if (latest) {
+    for (const [name,key,unit] of [["Median key gap","gap"," ms"],["Corrections","corrections","%"]]) {
+      const card = html("div","paceCard",undefined,$("paceStats"));
+      html("span","small",name,card);
+      html("strong","",latest.rhythm[key]+unit,card);
+      if (usual.n >= 5) html("span","small","Usual "+usual[key]+unit,card);
+    }
+  }
+  const rated = entries.filter(h => h.rating);
+  $("agreement").textContent = rated.length ? "Matching ratings · " +
+    rated.filter(h => h.rating === h.label).length + " of " + rated.length + " in this view" : "";
+  const sorted = entries.slice().reverse();
+  const size = 5;
+  if (offset >= sorted.length) offset = 0;
+  $("records").replaceChildren();
+  for (const h of sorted.slice(offset, offset + size)) {
+    const row = html("div","record",undefined,$("records"));
+    const copy = html("div","recordCopy",undefined,row);
+    html("b","",h.label+" · "+Math.round(scoreOf(h))+" / 100",copy);
+    html("div","small",new Date(h.t).toLocaleString()+" · "+h.site,copy);
+    html("div","small",StressRecent.reasons[h.reason] || "Earlier reading",copy);
+    ratingButtons(html("div","",undefined,row), h);
+    const remove = html("button","ghost","Delete",row);
+    remove.onclick = async () => {
+      if (!confirm("Delete this estimate and its rating?")) return;
+      try { await command("remove", { t:h.t }); }
+      catch { $("logStatus").textContent = "Could not delete reading."; }
+    };
+  }
+  $("pager").hidden = sorted.length <= size;
+  $("newer").disabled = offset === 0;
+  $("older").disabled = offset + size >= sorted.length;
+  $("pages").textContent = (offset+1)+"–"+Math.min(offset+size,sorted.length)+" of "+sorted.length;
+  $("newer").onclick = () => { offset -= size; journalView(entries); };
+  $("older").onclick = () => { offset += size; journalView(entries); };
+  $("export").onclick = () => {
+    const csv = ["time_utc,score,band,self_rating,key_gap_ms,correction_pct", ...entries.map(h =>
+      [new Date(h.t).toISOString(),Math.round(scoreOf(h)),h.label,h.rating,h.rhythm?.gap,h.rhythm?.corrections].join(","))].join("\r\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], {type:"text/csv"}));
+    a.download = "Cadence-readings.csv";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+}

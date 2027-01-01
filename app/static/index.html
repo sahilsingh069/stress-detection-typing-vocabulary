@@ -5,9 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Stress Estimator Demo</title>
 <link rel="icon" href="data:,">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 :root{
   --paper:#E7ECF1; --paper-2:#F2F5F8; --grid:#C9D6E2; --grid-strong:#AFC2D2;
@@ -108,20 +105,23 @@ label.auto{font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--ink-
         <button class="ghost" id="btnClear">Clear</button>
         <label class="auto"><input type="checkbox" id="auto" checked> analyse when I pause</label>
       </div>
-      <div class="weight">
+      <label class="auto"><input type="checkbox" id="experiment"> Compare with the separate Flask fusion experiment</label>
+      <div class="weight" id="weights" hidden>
         Late-fusion weight on typing: <b id="wVal">0.50</b>
         <input type="range" id="w" min="0" max="1" step="0.05" value="0.5" aria-label="Typing weight">
         <div class="ends"><span>text only</span><span>typing only</span></div>
       </div>
       <p class="note" style="margin-top:14px">Pasting is disabled: the typing estimate needs your live keystrokes.
-        Nothing you type is stored; it is analysed in memory on this computer and discarded.</p>
+        Cadence runs in this tab. The optional experiment sends text and key events to the local Python server and uses different research models.</p>
     </div>
 
     <div class="col">
-      <h2>Estimate</h2>
+      <h2>Cadence 3.5 · Writing signal</h2>
+      <div class="card main" style="padding:18px" aria-live="polite"><strong id="reading" style="font-size:26px">Waiting for context</strong><p id="reason"></p></div>
+      <h2 id="experimentTitle" hidden>Research comparison</h2>
       <div id="cards"></div>
       <div id="warnings"></div>
-      <h2 style="margin-top:18px">What the models measured</h2>
+      <h2 style="margin-top:18px">Research features</h2>
       <div id="features"><div class="empty">Start typing.</div></div>
     </div>
   </div>
@@ -129,6 +129,9 @@ label.auto{font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--ink-
   <div class="foot">A research prototype from a student major project (UPES). Not a medical or diagnostic tool.</div>
 </div>
 
+<script src="/cadence/model.js"></script>
+<script src="/cadence/engine.js"></script>
+<script src="/cadence/recent.js"></script>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -173,9 +176,22 @@ function stats(){
   $("sBack").textContent = backs;
   const m = median(ikis); $("sIki").textContent = m===null ? "—" : Math.round(m);
 }
+function cadence(){
+  const result = StressEngine.predict(box.value, []);
+  $("reading").textContent = result.text ? StressRecent.describe(result.text.probs)+" · "+StressRecent.score(result.text.probs)+" / 100" : "Waiting for context";
+  $("reason").textContent = StressRecent.reasons[result.reason];
+}
+box.addEventListener("input",()=>{stats(); schedule();});
+$("experiment").onchange = () => {
+  const enabled = $("experiment").checked;
+  $("weights").hidden = $("experimentTitle").hidden = !enabled;
+  $("notReady").classList.toggle("on", enabled && !status?.ready);
+  $("cards").replaceChildren(); $("warnings").replaceChildren(); $("features").replaceChildren();
+  if(enabled) analyse();
+};
 function schedule(){
   clearTimeout(timer);
-  if($("auto").checked) timer = setTimeout(analyse, 1200);
+  if($("auto").checked) timer = setTimeout(analyse, $("experiment").checked ? 1000 : 140);
 }
 
 $("w").addEventListener("input", () => { $("wVal").textContent = (+$("w").value).toFixed(2); });
@@ -183,22 +199,24 @@ $("w").addEventListener("change", () => { if(events.length) analyse(); });
 $("btnGo").addEventListener("click", analyse);
 $("btnClear").addEventListener("click", () => {
   box.value = ""; events = []; t0 = null; lastDown = null; ikis = []; backs = 0;
-  stats(); $("cards").innerHTML = ""; $("warnings").innerHTML = "";
+  stats(); cadence(); $("cards").innerHTML = ""; $("warnings").innerHTML = "";
   $("features").innerHTML = '<div class="empty">Start typing.</div>'; box.focus();
 });
 
 async function analyse(){
-  if(busy || !status || !status.ready) return;
+  cadence();
+  if(!$("experiment").checked || busy || !status?.ready) return;
+  const draft = box.value;
   busy = true; $("btnGo").disabled = true;
   try{
     const r = await fetch("/api/predict", {method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({text: box.value, events, weight: +$("w").value})});
     const data = await r.json();
     if(!r.ok) throw new Error(data.error || r.statusText);
-    render(data);
+    if ($("experiment").checked && draft === box.value) render(data);
   }catch(err){
     $("warnings").innerHTML = ""; $("warnings").appendChild(note("Request failed: " + err.message));
-  }finally{ busy = false; $("btnGo").disabled = false; }
+  }finally{ busy = false; $("btnGo").disabled = false; if(draft !== box.value && $("auto").checked) schedule(); }
 }
 
 function note(text){ const p = document.createElement("p"); p.className = "note"; p.textContent = text; return p; }
@@ -254,13 +272,14 @@ async function loadStatus(){
   try{
     status = await (await fetch("/api/status")).json();
   }catch(_){ status = {ready:false}; }
-  $("notReady").classList.toggle("on", !status.ready);
+  $("notReady").classList.toggle("on", $("experiment").checked && !status.ready);
   const s = $("sources"); s.innerHTML = "";
   const models = (status.meta && status.meta.models) || {};
+  $("sources").textContent = "Local scoring · experimental";
   Object.entries(models).forEach(([k, m]) => {
     const c = document.createElement("span"); c.className = "chip" + (m.validated ? "" : " warn");
     c.textContent = `${k}: ${SOURCE_NAMES[m.source] || m.source}`;
-    s.appendChild(c);
+    $("weights").appendChild(c);
   });
   if(status.meta && status.meta.fusion_weight_typing !== undefined){
     $("w").value = status.meta.fusion_weight_typing; $("wVal").textContent = (+$("w").value).toFixed(2);

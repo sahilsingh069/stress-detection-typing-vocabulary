@@ -4,7 +4,7 @@ Demo web app: type in the browser, see a live stress estimate.
     python train_demo.py      # once, to build outputs/demo/
     python app/server.py      # then open http://127.0.0.1:8765
 
-The page sends the typed text plus raw key-down / key-up timings to
+Cadence runs in the page. Only the optional research comparison sends text and key events to
 /api/predict. The server computes features with the SAME Python code used
 for training (features.typing_features / features.text_features), so the
 demo and the reported experiments cannot drift apart.
@@ -53,9 +53,13 @@ class Models:
     def reload(self):
         meta_path = self.dir / "meta.json"
         if not meta_path.exists():
+            self.typing = self.text = self.early = None
             self.meta = {}
             return
         self.meta = json.loads(meta_path.read_text())
+        # Old demo metadata equated dataset origin with live validation.
+        for item in self.meta.get("models", {}).values():
+            item["validated"] = False
         load = lambda name: joblib.load(self.dir / f"{name}.joblib") \
             if (self.dir / f"{name}.joblib").exists() else None
         self.typing = load("typing")
@@ -133,6 +137,13 @@ def index():
     return send_from_directory(STATIC, "index.html")
 
 
+@app.get("/cadence/<name>")
+def cadence_asset(name):
+    if name not in {"model.js", "engine.js", "recent.js"}:
+        return "", 404
+    return send_from_directory(ROOT / "extension", name, max_age=0)
+
+
 @app.get("/api/status")
 def status():
     MODELS.reload()
@@ -146,9 +157,11 @@ def predict():
     if not MODELS.ready:
         return jsonify({"error": "Models not trained. Run: python train_demo.py"}), 503
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "Expected a JSON object"}), 400
     text = str(body.get("text", ""))[:MAX_TEXT]
     events = body.get("events") or []
-    if not isinstance(events, list):
+    if not isinstance(events, list) or any(not isinstance(e, dict) for e in events[:MAX_EVENTS]):
         return jsonify({"error": "events must be a list"}), 400
     try:
         weight = float(body.get("weight", MODELS.meta.get("fusion_weight_typing", 0.5)))
@@ -174,6 +187,7 @@ def predict():
             "Collect data and re-run train_demo.py." if meta["typing"]["source"] == "kaggle"
             else "Trained on SWELL-KW bursts from 25 people. A single burst says little: on unseen "
             "people it is about chance." if meta["typing"]["source"] == "swell"
+            else "Research comparison on participant sessions." if meta["typing"]["source"] == "own"
             else "Trained on synthetic data.")
         out["typing"] = _result(p_typ, meta["typing"]["source"], meta["typing"]["validated"], note)
         out["features"]["typing"] = {

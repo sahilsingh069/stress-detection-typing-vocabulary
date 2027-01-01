@@ -176,7 +176,7 @@ The slides above describe the plan at synopsis stage. For the final review, use 
 - **Typing works over a work block, not a burst.** On unseen people, per block, keystrokes reach 0.506 on three classes against 0.333 chance (corrected p = 0.02), and with mouse and app data 0.764 on neutral vs. time pressure (corrected p = 0.01). Neutral was always first, and these use the person's own typing. On a single burst, typing is at chance (0.323).
 - **Stricter testing removed a result.** Our earlier 0.776 fell to 0.625, not significant, once the choice of options was nested.
 - **Fusion did not help.** Across 12 nested comparisons, combining never measurably beat the better single stream.
-- **The extension runs in the browser.** No server, no network requests, about 1.5 ms per estimate. It reads mostly from text, because live typing carries no usable signal.
+- **The extension runs in the browser.** Cadence 3.5 scores text locally. Show the silent, per-tab logo changing from High to Low, then the personal rhythm comparison and private ratings. Rhythm stays separate because the paired evaluation found no reliable gain.
 - **Why our typing score is lower than the papers'.** The same logs give 0.816 with random folds over overlapping windows and 0.524 with whole people held out. Ours is the second kind.
 
 **Q: The papers report 83% to 95%. Why is your typing result so much lower?**
@@ -185,8 +185,8 @@ The slides above describe the plan at synopsis stage. For the final review, use 
 **Q: ELECTRA alone scored 0.825. Why quote 0.814?**
 > We chose the ensemble on a development set before scoring the test set. Switching after seeing the test score would be selecting on the test set, and the two do not measurably differ.
 
-**Q: Why does the extension hardly ever show Medium?**
-> Dreaddit's labels are binary, so the text model only knows Low and High, and text has most of the weight. We state that limit rather than invent a Medium score.
+**Q: What does Medium mean?**
+> Medium means the rounded score is 41–60. The underlying labels are binary. This is a close call that needs independent ratings to validate as a third level.
 
 **Q: EmoSurv is about emotion. Why use it for stress?**
 > As a second test of transfer and fusion, not as stress data. We call its labels emotions throughout. Anger vs. calm is our closest proxy, and we say it is only a proxy.

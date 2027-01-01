@@ -3,7 +3,7 @@
 importScripts("recent.js");
 
 const DAY = 86400000;
-const DEFAULTS = { history: [], lastResult: null, saveSites: false };
+const DEFAULTS = { history: [], lastResult: null, saveSites: false, savePages: true, personalize: false };
 const LEVELS = ["Low", "Medium", "High"];
 const local = chrome.storage.local;
 const session = chrome.storage.session;
@@ -32,7 +32,7 @@ chrome.tabs.onRemoved.addListener(id => enqueue(() => forget(id)));
 // Also drop a grant on reload if the old document was discarded without pagehide.
 chrome.tabs.onUpdated.addListener((id, change) => {
   if (change.status === "loading") enqueue(async () => {
-    const doc = (await session.get(String(id)))[id];
+    const doc = (await session.get(String(id)))[id]?.doc;
     if (doc && !await sendToPage(id, doc, "status").catch(() => false)) await forget(id);
   });
 });
@@ -49,55 +49,57 @@ async function refresh() {
   if (history.length !== s.history.length || lastResult !== s.lastResult) {
     await local.set({ history, lastResult });
   }
-  const level = StressRecent.latest(history, now);
-  const { preview } = await session.get("preview");
-  const live = preview && StressRecent.latest([preview], now);
-  if (preview && !live) await session.remove("preview");
-  await render(live || level, !!live);
-  // Wake for whichever expires first, including when no new typing arrives.
-  const expiry = Math.min(history.length ? history[0].t + 30 * DAY : Infinity,
-    (live || level) ? (live || level).t + StressRecent.WINDOW_MS : Infinity);
+  let expiry = history.length ? history[0].t + 30 * DAY : Infinity;
+  const active = await session.get(null);
+  for (const [key, state] of Object.entries(active)) {
+    if (!state.doc) continue;
+    let reading = state.reading;
+    if (reading?.saved && !history.some(h => h.t === reading.t)) reading = null;
+    const level = reading && StressRecent.latest([reading], now);
+    if (!level && state.reading) await session.set({ [key]: { doc: state.doc } });
+    if (level) expiry = Math.min(expiry, reading.t + StressRecent.WINDOW_MS);
+    await render(Number(key), level, reading?.live);
+  }
   if (Number.isFinite(expiry)) await chrome.alarms.create("refresh-level", { when: expiry + 1000 });
   else await chrome.alarms.clear("refresh-level");
 }
 
-async function render(level, live = false) {
-  const title = level ? `Cadence · ${level.label} signal · ${level.score}/100` : "Cadence";
+async function render(tabId, level, live = false, active = true) {
+  const title = level ? `Cadence · ${level.label} signal · ${level.score}/100`
+    : active ? "Cadence · Waiting for context" : "Cadence";
   const icon = level
     ? { imageData: Object.fromEntries([16, 20, 24, 32, 40, 48].map(size =>
       [size, StressRecent.icon(level.label, size)])) }
     : { path: chrome.runtime.getManifest().action.default_icon };
-  if (level) await chrome.action.setBadgeBackgroundColor({ color: level.color });
-  await Promise.all([
-    chrome.action.setIcon(icon),
-    chrome.action.setBadgeText({ text: level?.text || "" }),
-    chrome.action.setTitle({ title: live ? title + " · Live preview" : title }),
-  ]);
+  try {
+    if (level) await chrome.action.setBadgeBackgroundColor({ tabId, color: level.color });
+    await Promise.all([
+      chrome.action.setIcon({ ...icon, tabId }),
+      chrome.action.setBadgeText({ tabId, text: level?.text || "" }),
+      chrome.action.setTitle({ tabId, title: live ? title + " · Live preview" : title }),
+    ]);
+  } catch (error) {
+    if (await chrome.tabs.get(tabId).catch(() => null)) throw error;
+  }
 }
 
-// Keep rapid updates out of local history. Only the authorized document that
-// produced a preview may cancel it. A completed reading supersedes it.
-async function preview(documentId, part) {
-  const { probs } = modelPart(part);
-  const entry = { documentId, t: Date.now(), probs };
-  await session.set({ preview: entry });
-  await render(StressRecent.latest([entry]), true);
-  await chrome.alarms.create("refresh-level", { when: entry.t + StressRecent.WINDOW_MS + 1000 });
-}
-
-async function discard(documentId) {
-  if (documentId && (await session.get("preview")).preview?.documentId === documentId) {
-    await session.remove("preview");
-    await refresh();
+async function show(id, doc, reading) {
+  await session.set({ [id]: { doc, reading } });
+  await render(id, reading && StressRecent.latest([reading]), reading?.live);
+  if (reading) {
+    const when = reading.t + StressRecent.WINDOW_MS + 1000;
+    const alarm = await chrome.alarms.get("refresh-level");
+    if (!alarm || alarm.scheduledTime > when) await chrome.alarms.create("refresh-level", { when });
   }
 }
 
 async function forget(id) {
   const key = String(id);
-  const doc = (await session.get(key))[key];
+  const state = (await session.get(key))[key];
+  if (!state) return;
   await session.remove(key);
-  await discard(doc);
-  return doc;
+  await render(id, null, false, false);
+  return state.doc;
 }
 
 // Whitelist the numeric model outputs. Never persist a message or DOM data.
@@ -111,19 +113,34 @@ function modelPart(part) {
   return { label, probs, unclear: !!part.unclear };
 }
 
-async function save(result, host) {
+function reasonOf(value) {
+  return Object.hasOwn(StressRecent.reasons, value) ? value : "general";
+}
+
+async function save(result, host, id, doc) {
   const typingModel = modelPart(result.typing);
   const textModel = modelPart(result.text);
   if (!textModel) throw Error("Incomplete estimate");
   const s = await local.get(DEFAULTS);
+  // Existing history uses millisecond timestamps as keys. Do not create
+  // future timestamps when several dashboard requests arrive together.
+  while (s.history.at(-1)?.t === Date.now()) await new Promise(resolve => setTimeout(resolve, 1));
   const t = Date.now();
+  const reason = reasonOf(result.reason);
+  if (host && !s.savePages) return show(id, doc, { t, probs: textModel.probs, reason });
   const site = !host ? "Check-in" : s.saveSites ? host : "Private page";
   // Short bursts scored at chance on held-out people. Keep rhythm separate.
-  const entry = { t, site, label: StressRecent.describe(textModel.probs), probs: textModel.probs, version: "3.4" };
+  const entry = { t, site, label: StressRecent.describe(textModel.probs), probs: textModel.probs, version: "3.5", reason };
+  const r = result.rhythm;
+  if (s.personalize && r && Number.isInteger(r.gap) && r.gap > 0 && r.gap < 2000 &&
+      Number.isInteger(r.corrections) && r.corrections >= 0 && r.corrections <= 100) {
+    entry.rhythm = { gap: r.gap, corrections: r.corrections };
+  }
   const history = prune([...s.history, entry], t);
   await local.set({ history, lastResult: { ...entry, typingModel, textModel } });
-  await session.remove("preview");
+  if (host) await session.set({ [id]: { doc, reading: { t, probs: entry.probs, reason, saved: true } } });
   await refresh();
+  return t;
 }
 
 const sendToPage = (id, documentId, type, origin) =>
@@ -146,7 +163,7 @@ async function route(msg, sender) {
         });
         if (!await sendToPage(msg.tabId, documentId, "start", msg.origin)) throw Error("Page changed");
         try {
-          await session.set({ [msg.tabId]: documentId });
+          await show(msg.tabId, documentId, null);
         } catch (error) {
           await sendToPage(msg.tabId, documentId, "stop").catch(() => {});
           throw error;
@@ -155,25 +172,54 @@ async function route(msg, sender) {
       }
       case "stop": return stop(msg.tabId);
       case "stopAll": {
-        const ids = Object.keys(await session.get(null)).filter(key => key !== "preview");
+        const ids = Object.keys(await session.get(null));
         return Promise.all(ids.map(key => stop(Number(key))));
       }
       case "checkin": return save(msg.result, null);
-      case "clear":
-        await session.remove("preview");
+      case "rate":
+      case "remove":
+      case "resetRhythm": {
+        const s = await local.get(DEFAULTS);
+        if (msg.type === "resetRhythm") {
+          for (const h of s.history) delete h.rhythm;
+          if (s.lastResult) delete s.lastResult.rhythm;
+          await local.set({ ...s, personalize: false });
+          return;
+        }
+        const entry = s.history.find(h => h.t === msg.t);
+        if (!entry) throw Error("Reading expired");
+        if (msg.type === "remove") {
+          s.history = s.history.filter(h => h !== entry);
+          if (s.lastResult?.t === msg.t) s.lastResult = null;
+        } else {
+          if (msg.rating !== null && !LEVELS.includes(msg.rating)) throw Error("Unknown rating");
+          entry.rating = msg.rating;
+          if (s.lastResult?.t === msg.t) s.lastResult.rating = msg.rating;
+        }
+        await local.set({ history: s.history, lastResult: s.lastResult });
+        return refresh();
+      }
+      case "clear": {
+        for (const [key, state] of Object.entries(await session.get(null))) {
+          if (!state.doc) continue;
+          await sendToPage(Number(key), state.doc, "reset").catch(() => {});
+          await show(Number(key), state.doc, null);
+        }
         await local.set({ history: [], lastResult: null });
         return refresh();
+      }
     }
   }
   if (sender.frameId !== 0 || !sender.documentId ||
-      (await session.get(String(id)))[id] !== sender.documentId) return;
+      (await session.get(String(id)))[id]?.doc !== sender.documentId) return;
   if (msg.type === "end") return forget(id);
-  if (msg.type === "preview") return preview(sender.documentId, msg.text);
-  if (msg.type === "discard") return discard(sender.documentId);
-  if (msg.type === "estimate") return save(msg.result, new URL(sender.url).hostname);
+  if (msg.type === "preview") return show(id, sender.documentId,
+    { t: Date.now(), probs: modelPart(msg.text).probs, reason: reasonOf(msg.reason), live: true });
+  if (msg.type === "discard") return show(id, sender.documentId, null);
+  if (msg.type === "estimate") return save(msg.result, new URL(sender.url).hostname, id, sender.documentId);
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  enqueue(() => route(msg, sender)).then(() => reply({ ok: true }), () => reply({ ok: false }));
+  enqueue(() => route(msg, sender)).then(value => reply({ ok: true, value }), () => reply({ ok: false }));
   return true;
 });

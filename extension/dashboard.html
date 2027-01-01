@@ -23,7 +23,7 @@
   <div class="lake banner">
     <div class="inline date" data-icon="calendar-days"><span id="date"></span></div>
     <h1>How are you feeling?</h1>
-    <p>Write about your day and explore your typing patterns.</p>
+    <p>Explore your writing and how your typing compares with your usual pace.</p>
   </div>
   <div class="workspace">
     <section class="panel editor">
@@ -75,6 +75,7 @@
         <div class="row"><span class="inline" data-icon="clock-3">Median key gap</span><b id="typing">—</b></div>
       </div>
       <p class="small" role="status" id="feedback"></p>
+      <div id="quickRating" hidden></div>
       <button id="save" class="action" data-icon="save" hidden>Save to history</button>
     </section>
   </div>
@@ -87,7 +88,8 @@
   <h2 id="about-title">How Cadence works</h2>
   <p id="comparison" hidden></p>
   <p><b>Reading the dial</b> · The score shows how closely the writing resembles English posts labeled as stressed. Rounded scores of 0–40 are Low, 41–60 Medium and 61–100 High. Medium indicates a close call between two labels. These bands cannot measure your stress level.</p>
-  <p><b>Vocabulary</b> · The model uses words, short phrases, parts of words and sentiment. Cadence recognizes short statements like “I feel calm” and emphasizes the latest direct description of how you feel. It normalizes some spelling variations and negations. In a two-label test the original model classified 553 of 715 Dreaddit excerpts correctly. 147 of these scores fall in the Medium band. Short messages, negation and sarcasm can mislead it.</p>
+  <p><b>Vocabulary</b> · The model uses words, short phrases, parts of words and sentiment. Cadence recognizes short English statements and selected Hindi and Hinglish phrases such as “मैं ठीक हूँ” and “mujhe tension hai”. It interprets those phrases through English equivalents and emphasizes the latest direct description of how you feel. It normalizes some spelling variations and negations. In a two-label test the original model classified 553 of 715 Dreaddit excerpts correctly. 147 of these scores fall in the Medium band. Short messages, negation and sarcasm can mislead it.</p>
+  <p><b>Personal ratings</b> · Ratings stay on your device. They let you compare the reading to your experience. Export includes the filtered scores, timing summaries and ratings without site names.</p>
   <p><b>Rhythm</b> · We show the typical time between keys in your latest burst of up to 400 presses. The rhythm classifier performed near chance on new people, so it stays separate from your score.</p>
   <p>To use Cadence on a website, open the toolbar popup and enable that page. It stops on reload or when you leave the document.</p>
   <form method="dialog"><button class="primary">Got it</button></form>
@@ -134,6 +136,10 @@
     </div>
 
     <section class="tiles" id="tiles" aria-label="Summary"></section>
+    <section class="panel" id="personal">
+      <div class="row"><h2 data-icon="activity">Your typing rhythm</h2><a href="#settings">Preferences</a></div>
+      <p id="pace" class="hint"></p><div id="paceStats"></div>
+    </section>
 
     <section class="panel">
       <h2 id="timelineTitle"></h2>
@@ -142,6 +148,13 @@
       <div class="chart" id="timeline"></div>
     </section>
 
+    <section class="panel" id="log">
+      <div class="row"><h2>Reading journal</h2><button id="export">Export CSV</button></div>
+      <p class="hint">How did you feel? Add an optional private rating. Your score stays unchanged.</p>
+      <p id="agreement" class="small"></p><div id="records"></div>
+      <div class="row" id="pager"><button id="newer">Newer</button><span id="pages" class="small"></span><button id="older">Older</button></div>
+      <p class="small" role="status" id="logStatus"></p>
+    </section>
     <div class="pair" id="pair">
       <section class="panel" id="sitePanel">
         <h2>By source</h2>
@@ -177,11 +190,13 @@
       <div><canvas data-logo="Medium" width="64" height="64" aria-hidden="true"></canvas><span>Medium<small>41–60</small></span></div>
       <div><canvas data-logo="High" width="64" height="64" aria-hidden="true"></canvas><span>High<small>61–100</small></span></div>
     </div>
-    <p>The purple logo returns after 10 minutes without a new reading. Samples and unsaved drafts stay private in the check-in tab.</p>
+    <p>Purple means more context is needed or the reading has expired. Each enabled tab has its own indicator for up to 10 minutes. Samples and unsaved drafts stay private in the check-in tab.</p>
   </section>
   <div class="panel preferences">
-    <h2 data-icon="globe">Website check-ins</h2>
-    <p>Use the Cadence toolbar button to start analysis on an individual page. After a pause, the final estimate is saved automatically. Live previews stay out of history. Reloading the page ends the session.</p>
+    <h2 data-icon="globe">History and personalization</h2>
+    <label class="row"><span><b>Personal typing baseline</b><small>Save median key gaps and correction rates. Compare with 5–30 earlier readings on this device. Turning this off erases these summaries.</small></span><input type="checkbox" class="switch" id="personalize"></label>
+    <label class="row"><span><b>Save website estimates</b><small>Turn this off for live feedback without adding new website readings to history.</small></span><input type="checkbox" class="switch" id="savePages"></label>
+    <p>Use the Cadence toolbar button to start analysis on an individual page. When saving is enabled, a pause saves the final estimate. Live previews stay out of history. Reloading the page ends the session.</p>
     <label class="row"><span><b>Include site names in history</b><small>Save hostnames with future page estimates. Turning this off leaves past entries unchanged.</small></span><input type="checkbox" class="switch" id="saveSites"></label>
     <div class="row"><span><b>Active pages</b><small id="activeCount"></small></span><button id="stopAll">Stop all pages</button></div>
     <div class="row"><span><b>Clear local history</b><small>Delete all estimates, including any saved site names.</small></span><button class="danger" id="delete" disabled data-icon="trash-2">Delete history</button></div>

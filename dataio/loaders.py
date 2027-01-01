@@ -453,7 +453,7 @@ def load_own_sessions(path: Path | None = None) -> pd.DataFrame:
     Load sessions_*.csv exported by the collector tool.
 
     One row per copy task or chat answer, with the typed text ('text'), the
-    block's self-reported stress ('stress_label') and the browser-computed
+    self-reported stress ('stress_label') and the browser-computed
     summary statistics. For modelling prefer `load_own_paired`, which
     recomputes typing features from the raw keystrokes in Python.
     """
@@ -548,7 +548,7 @@ def build_paired_frame(
     feats = feats.drop(columns=["stress_label"], errors="ignore")
 
     meta_cols = [c for c in ["participant_id", "session_id", "condition",
-                             "task_type", "turn", "prompt_id", "text",
+                             "task_type", "block", "turn", "prompt_id", "text",
                              "stress_label", "self_report_intensity",
                              "self_report_pressure"] if c in sessions.columns]
     meta = sessions[meta_cols].copy()

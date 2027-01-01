@@ -4,9 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Keystroke &amp; Vocabulary Recorder — Stress Study</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 :root{
   --paper:#E7ECF1;
@@ -172,7 +169,7 @@ button:hover:not(:disabled){transform:none;box-shadow:none}}
   <div class="masthead">
     <div>
       <h1>Keystroke &amp; Vocabulary Recorder</h1>
-      <div class="sub">Stress Detection Study · Instrument v2.0 (interview)</div>
+      <div class="sub">Stress Detection Study · Instrument v3.5</div>
     </div>
     <div class="stamp">
       SHEET <b id="stampId">—</b><br>
@@ -188,6 +185,7 @@ button:hover:not(:disabled){transform:none;box-shadow:none}}
   </div>
 
   <div class="body">
+  <button class="ghost" id="withdraw" hidden>Withdraw and erase session</button>
 
   <div class="recover" id="recoverBox">
     A recording from an earlier visit is still saved in this browser
@@ -205,15 +203,15 @@ button:hover:not(:disabled){transform:none;box-shadow:none}}
 
     <h3>What you will do</h3>
     <ul>
-      <li>Four short blocks: copy a passage, then answer a few chat questions, first at your own pace and then against a timer.</li>
-      <li>After each block, rate how stressed you felt.</li>
+      <li>Four short blocks: copy a passage, then answer a few chat questions, with and without a timer. Take a rest between blocks.</li>
+      <li>After each copy task or chat answer, rate how stressed you felt.</li>
     </ul>
 
     <h3>What gets recorded</h3>
     <ul>
-      <li>The timing of each key you press and release, in milliseconds.</li>
-      <li>The text you type during the tasks on this page.</li>
-      <li>Your own rating of how stressed you feel after each block.</li>
+      <li>Key timing, correction and modifier events. Ordinary characters are masked in the event log.</li>
+      <li>Your submitted text, participant code, task details and optional age band and typing familiarity.</li>
+      <li>Your own rating of how stressed you feel after each task or answer.</li>
     </ul>
 
     <h3>What does not get recorded</h3>
@@ -223,7 +221,7 @@ button:hover:not(:disabled){transform:none;box-shadow:none}}
       <li>Nothing is uploaded. Data stays in this browser until you download it and hand it to the research team.</li>
     </ul>
 
-    <p class="muted">Takes about 10–15 minutes. You can stop at any point by closing the tab, and nothing will be kept.</p>
+    <p class="muted">Takes about 10–15 minutes. Choose Withdraw or close the tab to discard this session. The recorder makes no recovery copy. If files have already been downloaded, ask the team to delete them.</p>
 
     <label class="inline">
       <input type="checkbox" id="consent">
@@ -323,7 +321,7 @@ button:hover:not(:disabled){transform:none;box-shadow:none}}
   <!-- ================= RATING ================= -->
   <section class="screen" id="s-rate">
     <h2>How did that feel?</h2>
-    <p class="muted">Answer for how you felt <em>during the block you just did</em>, not in general.</p>
+    <p class="muted">Answer for how you felt <em>while writing the answer or passage you just submitted</em>, not in general.</p>
 
     <h3>Stress level</h3>
     <div class="scale" id="scaleStress">
@@ -370,7 +368,7 @@ button:hover:not(:disabled){transform:none;box-shadow:none}}
     </div>
 
     <div class="note">
-      sessions.csv holds one row per copy task and one row per chat answer, with the typed text and the block's ratings.
+      sessions.csv holds one row per copy task and one row per chat answer, with the typed text and individual ratings.
       keystrokes.csv holds one row per key event with millisecond timings.
       They join on <b>session_id</b>. Put both in <b>data/own/</b>.
     </div>
@@ -383,19 +381,8 @@ button:hover:not(:disabled){transform:none;box-shadow:none}}
 "use strict";
 
 /* ------------------------------------------------------------------
-   Study design (v2, interview):
-     B1 relaxed  · copy a passage        (no timer)
-     B2 relaxed  · chat, 4 questions     (no timer)
-     B3 pressured· copy a passage        (timer)
-     B4 pressured· chat, 4 questions     (timer per answer)
-   Relaxed blocks run first so the pressure condition cannot contaminate
-   the relaxed baseline.
-
-   Confound control: the two passages are matched in length and
-   structure, and the chat questions come from ONE neutral pool that is
-   shuffled per participant. Which passage and which questions land in
-   which condition is random, so any difference between conditions comes
-   from the time pressure, not from the topic or the text difficulty.
+   Split odd and even participant numbers between the two condition
+   orders. Shuffle passages and questions separately for each person.
 -------------------------------------------------------------------*/
 const PASSAGES = [
   { id:"P1", text:"The library on the north side of campus stays open until midnight during term time. Most students sit near the windows because the light is better there and the tables are wider. A small noticeboard by the entrance lists the opening hours for each day of the week." },
@@ -431,11 +418,11 @@ const BLOCKS = [
     text:`Type the passage below as quickly and accurately as you can. You have ${COPY_LIMIT_S} seconds.`,
     hint:"The timer starts on your first keystroke. When it reaches zero the task ends." },
   { cond:"pressured", task:"chat", limit:REPLY_LIMIT_S,
-    text:`${QUESTIONS_PER_BLOCK} more chat questions — but now you have only ${REPLY_LIMIT_S} seconds per answer. Answer as fully as you can before the timer runs out.`,
+    text:`${QUESTIONS_PER_BLOCK} chat questions. You have only ${REPLY_LIMIT_S} seconds per answer. Answer as fully as you can before the timer runs out.`,
     hint:"The timer starts as soon as each question appears. When it reaches zero your answer is sent as it is." }
 ];
 
-const ACKS = ["Thanks.", "Got it.", "Okay, noted.", "Thank you.", "Understood."];
+
 
 function shuffle(a){ const b=[...a]; for(let i=b.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [b[i],b[j]]=[b[j],b[i]]; } return b; }
 
@@ -483,6 +470,10 @@ $("btnStart").addEventListener("click", () => {
   state.participant = { id, age:$("age").value, skill:$("skill").value, consentAt: nowIso() };
   $("fParticipant").textContent = id;
   state.blockIndex = 0;
+  const suffix = id.match(/\d+$/);
+  const pressureFirst = suffix ? Number(suffix[0]) % 2 === 0 : Math.random() < 0.5;
+  if (pressureFirst) BLOCKS.push(...BLOCKS.splice(0,2));
+  $("withdraw").hidden = false;
   openBrief();
 });
 
@@ -498,7 +489,7 @@ function renderBlocks(el){
 
 function openBrief(){
   const b = BLOCKS[state.blockIndex];
-  $("briefTitle").textContent = `Block ${state.blockIndex+1} of ${BLOCKS.length}`;
+  $("briefTitle").textContent = (state.blockIndex ? "Rest before starting · " : "") + `Block ${state.blockIndex+1} of ${BLOCKS.length}`;
   $("briefCond").textContent  = b.cond === "relaxed" ? "Relaxed" : "Time pressure";
   $("briefTask").textContent  = b.task === "copy" ? "Copy passage" : "Chat questions";
   $("briefText").textContent  = b.text;
@@ -541,7 +532,7 @@ function newSession(extra){
 function recordDown(e){
   const c = state.current; if(!c) return;
   const t = performance.now() - c.t0;
-  if(!c.downAt.has(e.code)) c.downAt.set(e.code, t);
+  if(!c.downAt.has(e.code)) c.downAt.set(e.code, {time:t, id:"stroke-"+c.events.length});
   if(c.lastDown !== null){
     const iki = t - c.lastDown;
     if(iki >= 0 && iki < 60000){
@@ -552,7 +543,7 @@ function recordDown(e){
   }
   c.lastDown = t;
   if(e.key === "Backspace" || e.key === "Delete") c.backspaces++;
-  c.events.push({ ev:"down", key:e.key, code:e.code, t:+t.toFixed(2),
+  c.events.push({ ev:"down", key:e.key.length === 1 ? "Character" : e.key, code:c.downAt.get(e.code)?.id || "unmatched", t:+t.toFixed(2),
                   shift:e.shiftKey?1:0, ctrl:e.ctrlKey?1:0, alt:e.altKey?1:0 });
   updateMetrics();
 }
@@ -561,9 +552,10 @@ function recordUp(e){
   const c = state.current; if(!c) return;
   const t = performance.now() - c.t0;
   let dwell = null;
-  if(c.downAt.has(e.code)){ dwell = t - c.downAt.get(e.code); c.downAt.delete(e.code); }
-  c.events.push({ ev:"up", key:e.key, code:e.code, t:+t.toFixed(2),
+  if(c.downAt.has(e.code)){ dwell = t - c.downAt.get(e.code).time; }
+  c.events.push({ ev:"up", key:e.key.length === 1 ? "Character" : e.key, code:c.downAt.get(e.code)?.id || "unmatched", t:+t.toFixed(2),
                   dwell: dwell===null?"":+dwell.toFixed(2), shift:0, ctrl:0, alt:0 });
+  c.downAt.delete(e.code);
 }
 
 function closeSession(text, timedOut){
@@ -588,7 +580,6 @@ function closeSession(text, timedOut){
   delete c.downAt;
   state.blockSessions.push(c);
   state.current = null;
-  persist();
 }
 
 function attachTrace(slotId){ $(slotId).appendChild($("traceWrap")); resetTrace(); updateMetrics(); }
@@ -693,7 +684,7 @@ function startChat(){
   show("s-chat");
   botSay(b.cond==="relaxed"
     ? "Hi! I'll ask you a few short everyday questions. Take your time."
-    : `Same again — but you now have ${REPLY_LIMIT_S} seconds per answer. Go!`);
+    : `You have ${REPLY_LIMIT_S} seconds per answer. Go!`);
   setTimeout(askNext, 700);
 }
 
@@ -753,11 +744,7 @@ function sendReply(auto){
   closeSession(text, auto);
   meSay(text.trim(), auto);
   state.turn++;
-  if(state.turn < QUESTIONS_PER_BLOCK){
-    setTimeout(()=>{ botSay(ACKS[Math.floor(Math.random()*ACKS.length)]); setTimeout(askNext, 450); }, 350);
-  } else {
-    setTimeout(()=>{ botSay("That's all for this block. Thank you!"); setTimeout(openRating, 1100); }, 350);
-  }
+  openRating();
 }
 
 /* ---------- live metrics ---------- */
@@ -816,7 +803,7 @@ function drawTrace(){
 }
 window.addEventListener("resize", drawTrace);
 
-/* ================= RATING (once per block, applies to every session in it) ================= */
+/* ================= RATING (one rating per answer or copy task) ================= */
 function openRating(){
   state.rating = { stress:null, intensity:null, pressure:null };
   document.querySelectorAll(".scale button").forEach(b=>b.classList.remove("sel"));
@@ -846,8 +833,12 @@ $("btnNext").addEventListener("click", () => {
     state.sessions.push(c);
   });
   state.blockSessions = [];
-  persist();
 
+  if (BLOCKS[state.blockIndex].task === "chat" && state.turn < QUESTIONS_PER_BLOCK) {
+    show("s-chat");
+    askNext();
+    return;
+  }
   state.blockIndex++;
   if(state.blockIndex < BLOCKS.length) openBrief();
   else finishSession();
@@ -922,37 +913,40 @@ $("btnJson").addEventListener("click", ()=>download(`raw_${tag()}.json`,
 
 $("btnAnother").addEventListener("click", ()=>{
   if(!confirm("Start a new participant? Download the files first — this clears the current session.")) return;
-  clearBackup();
-  state.sessions = []; state.blockSessions = []; state.blockIndex = 0; state.current = null;
-  state.plan = newPlan();
-  state.sheetId = "S" + Math.random().toString(36).slice(2,7).toUpperCase();
-  $("stampId").textContent = state.sheetId;
-  $("pid").value = ""; $("consent").checked = false;
-  $("fParticipant").textContent = "—"; $("fBlock").textContent = "0 / 4";
-  $("fCondition").textContent = "—"; $("fEvents").textContent = "0";
-  show("s-consent");
+  location.reload();
 });
 
-/* ---------- crash resilience (best effort, never blocks the app) ----------
-   The full recording is mirrored to localStorage after every answer, so a
-   closed tab or crashed browser does not lose a participant's data. */
-const BACKUP_KEY = "stress_recorder_backup_v2";
-function persist(){
-  try{
-    const strip = s => { const o = {...s}; delete o.downAt; return o; };
-    localStorage.setItem(BACKUP_KEY, JSON.stringify({
-      participant: state.participant, sheet: state.sheetId, plan: state.plan,
-      sessions: [...state.sessions, ...state.blockSessions].map(strip)
-    }));
-  }catch(_){ /* private mode or storage full: data still lives in memory */ }
+function eraseSession() {
+  clearInterval(tickHandle);
+  state.sessions = [];
+  state.blockSessions = [];
+  state.current = null;
+  state.participant = {};
+  document.querySelectorAll("input,textarea,select").forEach(el => {
+    el.value = "";
+    el.checked = false;
+  });
+  $("summary").replaceChildren();
+  $("chatLog").replaceChildren();
+  $("fParticipant").textContent = "—";
 }
-function clearBackup(){ try{ localStorage.removeItem(BACKUP_KEY); }catch(_){} }
+$("withdraw").addEventListener("click", () => {
+  if (!confirm("Erase this session? Ask the team to remove any downloaded files separately.")) return;
+  eraseSession();
+  location.reload();
+});
+window.addEventListener("pagehide", eraseSession);
+window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });
 
+// Existing v2 data belongs to the study operator. Never create a new
+// backup, expose participant details or silently destroy a legacy file.
+const BACKUP_KEY = "stress_recorder_backup_v2";
 (function offerRecovery(){
   let saved = null;
   try{ saved = JSON.parse(localStorage.getItem(BACKUP_KEY) || "null"); }catch(_){ saved = null; }
   if(!saved || !saved.sessions || !saved.sessions.length) return;
-  $("recoverWho").textContent = `${saved.participant.id || "unknown"}, ${saved.sessions.length} session(s)`;
+  $("recoverWho").textContent = "previous version · contact the study operator";
+  $("btnStart").disabled = true;
   $("recoverBox").classList.add("on");
   $("btnRecoverDl").addEventListener("click", ()=>{
     const tagR = `${saved.participant.id}_${saved.sheet}_recovered`;
@@ -963,15 +957,9 @@ function clearBackup(){ try{ localStorage.removeItem(BACKUP_KEY); }catch(_){} }
   });
   $("btnRecoverDrop").addEventListener("click", ()=>{
     if(!confirm("Discard the recovered recording permanently?")) return;
-    clearBackup(); $("recoverBox").classList.remove("on");
+    localStorage.removeItem(BACKUP_KEY); location.reload();
   });
 })();
-
-window.addEventListener("beforeunload", e => {
-  if((state.sessions.length || state.blockSessions.length) && !$("s-done").classList.contains("on")){
-    e.preventDefault(); e.returnValue = "";
-  }
-});
 
 $("traceSlotTask").appendChild($("traceWrap"));
 drawTrace();

@@ -35,7 +35,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import cross_val_predict
+from sklearn.base import clone
 
 import config
 from dataio import loaders
@@ -89,6 +89,31 @@ def _labels(proba: np.ndarray, classes: list[str]) -> np.ndarray:
     return np.array(classes)[proba.argmax(axis=1)]
 
 
+def nested_stack(pipelines, y, groups, outer):
+    """Build each meta-training set without access to its outer test people."""
+    predictions = np.empty(len(y), dtype=object)
+    for train, test in outer.split(np.zeros(len(y)), y, groups):
+        labels, people = y.iloc[train], groups[train]
+        inner = evaluation.group_cv(labels, people, max_folds=3)
+        if inner is None or labels.nunique() < 2:
+            return None
+        folds = list(inner.split(np.zeros(len(train)), labels, people))
+        if any(labels.iloc[a].nunique() < 2 for a, _ in folds):
+            return None
+        meta_train, meta_test = [], []
+        for model, features in pipelines:
+            x = features.iloc[train]
+            probs, classes = evaluation.oof_proba(model, x, labels, people, folds)
+            fitted = clone(model).fit(x, labels)
+            assert list(fitted.classes_) == classes
+            meta_train.append(probs)
+            meta_test.append(fitted.predict_proba(features.iloc[test]))
+        meta = LogisticRegression(max_iter=1000, class_weight="balanced", random_state=config.RANDOM_STATE)
+        meta.fit(np.hstack(meta_train), labels)
+        predictions[test] = meta.predict(np.hstack(meta_test))
+    return predictions.astype(str)
+
+
 def run_experiment(df: pd.DataFrame, weight: float, out_dir: Path) -> pd.DataFrame:
     text_df = df[df["task_type"].isin(config.OWN_TEXT_TASKS)
                  & df["text"].str.strip().astype(bool)].reset_index(drop=True)
@@ -124,21 +149,17 @@ def run_experiment(df: pd.DataFrame, weight: float, out_dir: Path) -> pd.DataFra
         avg_lbl, _ = fusion.weighted_average_fusion(
             p_typ, p_txt, weight_typing=weight, target_classes=classes)
         max_lbl, _ = fusion.max_confidence_fusion(p_typ, p_txt, target_classes=classes)
-        # stacking: meta-model over out-of-fold probabilities, itself scored
-        # out-of-fold on the same participant folds
-        meta = LogisticRegression(max_iter=1000, class_weight="balanced",
-                                  random_state=config.RANDOM_STATE)
-        stack_lbl = cross_val_predict(meta, np.hstack([p_typ, p_txt]), y,
-                                      groups=groups, cv=cv)
-
+        stack_lbl = nested_stack([(typing_pipe, X[typing_cols]), (text_pipe, X[text_cols])],
+                                 y, groups, cv)
         preds = {
             "typing_only": _labels(p_typ, classes),
             "text_only": _labels(p_txt, classes),
             "early_fusion": _labels(p_early, classes),
             f"late_fusion_avg(w={weight})": avg_lbl,
             "late_fusion_maxconf": max_lbl,
-            "stacking": stack_lbl,
         }
+        if stack_lbl is not None:
+            preds["stacking"] = stack_lbl
         for mode, pred in preds.items():
             rows.append(_metrics(y, pred, mode, name, baseline, n))
             confusion[(mode, name)] = pred

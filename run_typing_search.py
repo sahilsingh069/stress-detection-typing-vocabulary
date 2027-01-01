@@ -63,7 +63,7 @@ def by_person(table: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
     """Each feature as z-scores within the person, from their own typing. No labels used."""
     out = table.copy()
     values = table[columns].astype(float)
-    values = values.fillna(values.median())
+    # Retrospective per-person comparison only. Missing cells cannot use other participants.
     grouped = values.groupby(table["person"].to_numpy())
     out[columns] = ((values - grouped.transform("mean")) / grouped.transform("std").replace(0, 1)).fillna(0)
     return out
@@ -83,7 +83,7 @@ def swell_windows(keys: pd.DataFrame, seconds: int, min_presses: int) -> pd.Data
     usable = lambda frame: frame["key"].astype(str).to_numpy()
     tables = {p: kd.pair_table([(usable(b), gaps(b)) for _, b in g.groupby("session_id")])
               for p, g in k.groupby("participant_id")}
-    shared = kd.pair_table([(usable(b), gaps(b)) for _, b in k.groupby("session_id")])
+
 
     base = typing_features.features_per_session(k[["session_id", "timestamp", "key", "event"]], min_presses=min_presses)
     rows = []
@@ -96,8 +96,7 @@ def swell_windows(keys: pd.DataFrame, seconds: int, min_presses: int) -> pd.Data
                      "condition": b["condition"].iloc[0], "unit": f"{person}_B{int(b['block'].iloc[0])}",
                      **{f"rich_{a}": v for a, v in typing_features.rich_features(b["timestamp"], b["key"]).items()},
                      **kd.rhythm_features(g),
-                     **kd.pair_features(usable(b), g, tables[person], "pair_own"),
-                     **kd.pair_features(usable(b), g, shared, "pair_all")})
+                     **kd.pair_features(usable(b), g, tables[person], "pair_own")})
     keep = [c for c in config.OWN_TYPING_FEATURES if c in base.columns and base[c].notna().any()]
     return pd.DataFrame(rows).merge(base[["session_id"] + keep].rename(columns={c: f"base_{c}" for c in keep}), on="session_id")
 
@@ -150,9 +149,9 @@ def emosurv_options() -> tuple[list[Option], pd.DataFrame]:
         clock = g["gap_ms"].fillna(0).cumsum().shift(fill_value=0).to_numpy()
         pressed = g["is_press"].to_numpy()
         seq[k] = (g["key"].to_numpy()[pressed], np.diff(clock[pressed]))
-    shared = kd.pair_table(seq.values())
+    # A shared all-person reference would include test participants.
     blocks = emosurv.load_blocks("free")
-    extra = [{**kd.rhythm_features(seq[(p, e)][1]), **kd.pair_features(*seq[(p, e)], shared, "pair_all")}
+    extra = [kd.rhythm_features(seq[(p, e)][1])
              for p, e in zip(blocks["participant_id"], blocks["emotion"])]
     blocks = pd.concat([blocks, pd.DataFrame(extra)], axis=1)
     all_cols = emosurv.feature_columns(blocks)
